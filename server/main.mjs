@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MODES, getScenario } from '../game/catalog.mjs';
+import { districtBounds } from '../game/district.mjs';
+import { buildRoadPolygons } from './road-geometry.mjs';
 import { openStore } from './store.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -33,11 +35,12 @@ process.umask(0o077);
 const store = openStore(resolve(root, env.GAME_DB_PATH ?? `.game-data/${local ? 'local' : 'production'}.sqlite`));
 const mime = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
 const assets = new Map([
-  ...['app', 'catalog', 'advanced-driving', 'priority-driving', 'decisions', 'rule-sources', 'markings', 'city', 'district', 'simulation', 'traffic'].map((name) => [`assets/${name}.mjs`, [`game/${name}.mjs`, 'js']]),
+  ...['app', 'catalog', 'advanced-driving', 'priority-driving', 'decisions', 'rule-sources', 'markings', 'city', 'district', 'simulation', 'traffic', 'vehicle-collision', 'road-markings'].map((name) => [`assets/${name}.mjs`, [`game/${name}.mjs`, 'js']]),
   ['assets/style.css', ['game/style.css', 'css']],
   ['assets/three/three.module.js', ['node_modules/three/build/three.module.js', 'js']],
   ['assets/three/three.core.js', ['node_modules/three/build/three.core.js', 'js']],
 ]);
+let roadPolygonsModule;
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -135,7 +138,8 @@ function normalizeAssignment(input) {
   const { driveId, scenarioId, seed, origin: position } = input;
   if (typeof driveId !== 'string' || !getScenario(scenarioId) || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff
     || !position || ![position.x, position.z, position.yaw].every(Number.isFinite)
-    || Math.abs(position.x) > 200 || Math.abs(position.z) > 200 || Math.abs(position.yaw) > 7) {
+    || position.x < districtBounds.minX || position.x > Math.max(200, districtBounds.maxX)
+    || position.z < districtBounds.minZ || position.z > districtBounds.maxZ || Math.abs(position.yaw) > 7) {
     throw new HttpError(400, 'Неизвестная ситуация или недопустимые параметры.');
   }
   return { driveId, scenarioId, seed, origin: { x: position.x, z: position.z, yaw: position.yaw } };
@@ -182,6 +186,12 @@ const server = createServer(async (request, response) => {
         if (error.status === 401) return json(response, 401, { error: error.message, login });
         throw error;
       }
+    }
+    if (method === 'GET' && path === 'assets/road-polygons.mjs') {
+      await authenticate(request, response);
+      roadPolygonsModule ??= `export default ${JSON.stringify(buildRoadPolygons())};`;
+      headers(response, 'text/javascript');
+      return response.writeHead(200).end(roadPolygonsModule);
     }
     if (method === 'GET' && assets.has(path)) {
       await authenticate(request, response);

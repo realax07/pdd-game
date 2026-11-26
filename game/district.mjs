@@ -9,11 +9,15 @@ const nodes = Object.fromEntries(Object.entries({
   south: [0, -164], square: [0, -90], market: [0, 0], north: [0, 105], quay: [14, 157],
   depot: [-91, -116], alley: [-104, -35], school: [-86, 52], lane: [-57, 112],
   bridge: [88, -119], garden: [111, -46], embankment: [122, 43], court: [85, 112], end: [-128, 13],
+  freight: [-83, -250], warehouse: [-174, -241], terminal: [-248, -176], orchard: [-293, -82], exchange: [-228, -12],
+  circle: [-228, 76], circleWest: [-305, 76], circleNorth: [-228, 159], circleEast: [-154, 76],
+  hills: [-292, 188], observatory: [-174, 258], campus: [-94, 228], terrace: [7, 253], marina: [102, 206],
 }).map(([id, position]) => [id, point(position)]));
 
 export const HALF_ROAD = 7.3;
 export const start = { ...nodes.square, yaw: 0 };
 export const trainingStreet = { x: 0, z: -41, yaw: 0 };
+export const roundaboutOrigin = { ...nodes.circle, yaw: 0 };
 
 const entries = [
   ['station', 'south', 'square', 7.3, []],
@@ -36,6 +40,29 @@ const entries = [
   ['north-promenade', 'court', 'quay', 4.1, [[74, 137], [49, 156]]],
   ['park-link', 'north', 'court', 5.0, [[24, 105], [52, 106]]],
   ['market-east', 'market', 'embankment', 7.3, [[34, 0], [54, 3], [83, 23], [105, 36]]],
+  ['freight-link', 'south', 'freight', 5.9, [[-18, -199], [-43, -228], [-59, -244]]],
+  ['freight-avenue', 'freight', 'warehouse', 7.3, []],
+  ['west-bypass', 'warehouse', 'terminal', 6.1, [[-209, -228], [-229, -207]]],
+  ['industrial-road', 'terminal', 'depot', 5.5, [[-217, -164], [-182, -146], [-135, -132]]],
+  ['orchard-road', 'terminal', 'orchard', 4.8, [[-273, -148], [-288, -113]]],
+  ['reservoir-drive', 'orchard', 'exchange', 5.3, [[-286, -54], [-263, -29], [-244, -17]]],
+  ['west-market', 'exchange', 'alley', 6.0, [[-196, -12], [-169, -23], [-136, -34]]],
+  ['circle-south', 'exchange', 'circle', 7.3, []],
+  ['circle-east', 'circle', 'circleEast', 7.3, []],
+  ['circle-west', 'circleWest', 'circle', 6.3, []],
+  ['circle-north', 'circle', 'circleNorth', 6.3, []],
+  ['school-rise', 'circleEast', 'school', 5.7, [[-139, 76], [-115, 69], [-101, 58]]],
+  ['orchard-lane', 'orchard', 'circleWest', 4.4, [[-312, -58], [-323, -22], [-320, 37]]],
+  ['hillside', 'circleWest', 'hills', 5.1, [[-312, 113], [-308, 151]]],
+  ['hills-crossing', 'hills', 'circleNorth', 4.7, [[-267, 175], [-249, 165]]],
+  ['observatory-road', 'hills', 'observatory', 4.9, [[-280, 215], [-245, 240], [-204, 254]]],
+  ['summit-road', 'circleNorth', 'observatory', 5.2, [[-223, 195], [-193, 221], [-177, 242]]],
+  ['campus-drive', 'observatory', 'campus', 5.6, [[-149, 255], [-125, 241], [-112, 232]]],
+  ['campus-lane', 'campus', 'lane', 4.6, [[-93, 186], [-85, 151], [-74, 131]]],
+  ['upper-terrace', 'campus', 'terrace', 6.4, [[-67, 231], [-40, 245], [-13, 252]]],
+  ['quay-rise', 'quay', 'terrace', 5.5, [[13, 193], [8, 220]]],
+  ['marina-drive', 'terrace', 'marina', 5.5, [[44, 246], [74, 228], [92, 216]]],
+  ['marina-link', 'marina', 'court', 4.8, [[97, 174], [97, 149], [90, 126]]],
 ];
 
 function rounded(points, cut, closed = false) {
@@ -67,7 +94,8 @@ export function makePath(points) {
 
 export const streets = entries.map(([id, from, to, half, via]) => {
   const waypoints = [nodes[from], ...via.map(point), nodes[to]];
-  return { id, from, to, half, waypoints, ...makePath(rounded(waypoints, 9)) };
+  const center = half > 6.5 ? 'double' : half >= 4.6 ? 'solid' : null;
+  return { id, from, to, half, center, waypoints, ...makePath(rounded(waypoints, 9)) };
 });
 const streetById = new Map(streets.map((street) => [street.id, street]));
 
@@ -102,21 +130,27 @@ export function nearestOnPath(path, p) {
 }
 
 export const junctions = Object.entries(nodes).map(([id, pos]) => ({
-  id, ...pos, radius: Math.max(...streets.filter(({ from, to }) => from === id || to === id).map(({ half }) => half)) + (id === 'end' ? 3.2 : 0.48),
+  id, ...pos, radius: id === 'circle' ? roundaboutLayout.outer
+    : Math.max(...streets.filter(({ from, to }) => from === id || to === id).map(({ half }) => half)) + (id === 'end' ? 3.2 : 0.48),
 }));
 
 export const perimeter = [
-  [-173, -142], [-121, -176], [-46, -187], [17, -188], [86, -161], [132, -133],
-  [149, -77], [162, -17], [157, 56], [142, 123], [108, 164], [61, 181],
-  [-11, 180], [-75, 156], [-127, 123], [-152, 76], [-162, 6], [-167, -73],
+  [-335, -121], [-300, -194], [-251, -243], [-186, -272], [-105, -286], [-49, -276],
+  [17, -219], [71, -180], [132, -133], [149, -77], [162, -17], [157, 56], [148, 125],
+  [130, 189], [114, 235], [62, 268], [-9, 282], [-106, 285], [-185, 286], [-250, 269],
+  [-304, 229], [-337, 170], [-352, 88], [-353, 4], [-345, -67],
 ].map(point);
-export const waterfront = perimeter.slice(5, 12);
+export const waterfront = perimeter.slice(8, 16);
+export const districtBounds = {
+  minX: Math.min(...perimeter.map(({ x }) => x)), maxX: Math.max(...perimeter.map(({ x }) => x)),
+  minZ: Math.min(...perimeter.map(({ z }) => z)), maxZ: Math.max(...perimeter.map(({ z }) => z)),
+};
 
 const bounds = makePath([...perimeter, perimeter[0]]);
 export const blocks = [
   [-25, -138, 20, 15, 6, 'station', 0.04], [24, -140, 18, 17, 5, 'depot', -0.18],
   [-19, -113, 16, 13, 16, 'brick', 0.07], [20, -115, 17, 12, 11, 'brick', -0.11],
-  [-47, -131, 22, 12, 5, 'depot', -0.4], [-68, -131, 14, 12, 5, 'depot', -0.42],
+  [-47, -131, 22, 12, 5, 'depot', -0.4], [-74, -165, 14, 12, 5, 'depot', -0.42],
   [-47, -72, 31, 17, 18, 'brick', 0.06], [-75, -77, 17, 22, 11, 'house', -0.23],
   [-59, -42, 19, 14, 10, 'house', -0.34], [-83, -51, 13, 15, 9, 'house', 0.13],
   [-20, -54, 15, 25, 15, 'brick', -0.03], [-19, -22, 15, 18, 13, 'market', 0.04],
@@ -124,46 +158,89 @@ export const blocks = [
   [19, -37, 16, 18, 9, 'market', 0.05], [18, -14, 13, 10, 6, 'market', 0.02],
   [91, -66, 15, 16, 9, 'house', -0.23], [130, -56, 13, 18, 8, 'house', -0.2],
   [-20, 19, 17, 17, 11, 'market', 0.01], [-38, 33, 19, 14, 8, 'market', 0.08],
-  [-64, 48, 21, 15, 8, 'school', 0.17], [-66, 73, 17, 15, 5, 'house', -0.18],
-  [-118, 67, 14, 18, 5, 'house', -0.31], [-116, 89, 18, 13, 6, 'house', 0.18],
+  [-64, 48, 21, 15, 8, 'school', 0.17], [-60, 73, 17, 15, 5, 'house', -0.18],
+  [-131, 97, 14, 18, 5, 'house', -0.31], [-114, 94, 16, 11, 6, 'house', 0.18],
   [-22, 61, 19, 23, 20, 'tower', -0.1], [-41, 78, 15, 15, 13, 'brick', 0.08],
   [20, 31, 17, 16, 7, 'market', 0.12], [36, 50, 16, 13, 8, 'house', -0.21],
   [18, 84, 13, 18, 15, 'tower', -0.04], [64, 88, 21, 13, 8, 'house', 0.08],
-  [104, 118, 11, 16, 6, 'house', 0.32], [102, 139, 10, 12, 5, 'house', 0.34],
+  [104, 118, 11, 16, 6, 'house', 0.32], [115, 140, 10, 12, 5, 'house', 0.34],
   [-34, 131, 21, 12, 7, 'library', -0.13], [-49, 144, 14, 15, 8, 'house', 0.24],
-  [33, 130, 18, 14, 6, 'house', 0.27], [54, 137, 18, 11, 7, 'house', 0.22],
+  [33, 130, 18, 14, 6, 'house', 0.27], [54, 130, 17, 11, 7, 'house', 0.22],
+  [-48, -259, 20, 14, 6, 'depot', -0.32], [-105, -276, 21, 9, 6, 'depot', 0.09],
+  [-138, -231, 21, 13, 7, 'depot', -0.1], [-167, -215, 24, 14, 7, 'depot', -0.27],
+  [-203, -196, 25, 16, 8, 'depot', -0.28], [-255, -212, 18, 14, 5, 'depot', -0.7],
+  [-305, -157, 16, 15, 6, 'house', 0.31], [-261, -109, 18, 14, 6, 'house', -0.3],
+  [-275, -14, 15, 13, 5, 'house', 0.26], [-248, 22, 15, 17, 6, 'house', 0.04],
+  [-211, 25, 12, 13, 7, 'house', -0.02], [-201, 51, 17, 14, 10, 'brick', 0.08],
+  [-252, 51, 16, 14, 8, 'brick', -0.12], [-253, 105, 17, 14, 8, 'brick', 0.04],
+  [-201, 101, 15, 17, 9, 'brick', 0.07], [-270, 99, 15, 12, 7, 'house', -0.22],
+  [-184, 58, 15, 12, 8, 'market', 0], [-143, 96, 17, 14, 7, 'house', 0.14],
+  [-257, 195, 15, 12, 6, 'house', -0.34], [-233, 217, 17, 11, 6, 'house', -0.24],
+  [-196, 269, 15, 11, 7, 'library', 0.18], [-146, 272, 16, 11, 6, 'house', 0.17],
+  [-102, 255, 23, 13, 8, 'school', 0.11], [-76, 205, 16, 13, 6, 'house', 0.05],
+  [-56, 262, 16, 11, 6, 'house', -0.24], [-17, 228, 18, 14, 7, 'house', 0.14],
+  [27, 225, 15, 16, 9, 'brick', 0.13], [53, 216, 18, 14, 7, 'house', 0.35],
+  [73, 192, 15, 13, 6, 'market', 0.12], [114, 174, 12, 17, 6, 'house', 0.23],
 ].map(([x, z, width, depth, height, type, yaw]) => ({ x, z, width, depth, height, type, yaw }));
 
 export const parks = [
   { x: 72, z: -42, width: 42, depth: 26, yaw: -0.25, type: 'garden' },
   { x: 77, z: 64, width: 49, depth: 41, yaw: 0.28, type: 'park' },
   { x: -69, z: 9, width: 38, depth: 28, yaw: -0.21, type: 'square' },
+  { x: -278, z: 4, width: 35, depth: 43, yaw: 0.12, type: 'garden' },
+  { x: -184, z: 137, width: 44, depth: 30, yaw: -0.22, type: 'park' },
+  { x: -124, z: 185, width: 38, depth: 38, yaw: -0.14, type: 'square' },
 ];
+
+const cellSize = 24;
+const vergeSearch = 16;
+const roadCells = new Map();
+function indexRoadEdge(edge, lowX, highX, lowZ, highZ) {
+  for (let x = Math.floor(lowX / cellSize); x <= Math.floor(highX / cellSize); x++) {
+    for (let z = Math.floor(lowZ / cellSize); z <= Math.floor(highZ / cellSize); z++) {
+      const key = `${x},${z}`;
+      if (!roadCells.has(key)) roadCells.set(key, []);
+      roadCells.get(key).push(edge);
+    }
+  }
+}
+for (const { spans, half } of streets) {
+  for (const span of spans) {
+    const { from, to } = span;
+    const reach = half + vergeSearch;
+    indexRoadEdge({ span, half }, Math.min(from.x, to.x) - reach, Math.max(from.x, to.x) + reach,
+      Math.min(from.z, to.z) - reach, Math.max(from.z, to.z) + reach);
+  }
+}
+for (const junction of junctions) {
+  const reach = junction.radius + vergeSearch;
+  indexRoadEdge({ junction }, junction.x - reach, junction.x + reach, junction.z - reach, junction.z + reach);
+}
+
+export const roadHeight = 0.014;
+export const sidewalkHeight = 0.144;
+export const sidewalkWidth = 2.65;
 
 export function roadDistance(p) {
   let edge = Infinity;
-  for (const street of streets) {
-    const distance = nearestOnPath(street, p).distance2;
-    edge = Math.min(edge, Math.sqrt(distance) - street.half);
+  const candidates = roadCells.get(`${Math.floor(p.x / cellSize)},${Math.floor(p.z / cellSize)}`) ?? [];
+  for (const { span, half, junction } of candidates) {
+    const distance = span ? Math.sqrt(distanceToSpan(p, span).distance2) - half : lengthBetween(junction, p) - junction.radius;
+    edge = Math.min(edge, distance);
   }
-  for (const junction of junctions) edge = Math.min(edge, lengthBetween(junction, p) - junction.radius);
-  return edge;
+  return Math.max(edge, roundaboutLayout.inner - lengthBetween(p, roundaboutOrigin));
 }
 
-export function surfaceAt(p, layout) {
-  if (layout?.type === 'roundabout') {
-    const distance = lengthBetween(p, layout.origin);
-    if (distance < roundaboutLayout.inner) return { type: 'sidewalk', y: 0.29 };
-    if (distance <= roundaboutLayout.outer) return { type: 'road', y: 0.053 };
-  }
+export function surfaceAt(p) {
+  if (lengthBetween(p, roundaboutOrigin) < roundaboutLayout.inner) return { type: 'sidewalk', y: 0.29 };
   const edge = roadDistance(p);
-  if (edge <= 0) return { type: 'road', y: 0.013 };
-  if (edge < 2.65) return { type: 'sidewalk', y: 0.013 + 0.13 * clamp(edge / 0.29, 0, 1) };
+  if (edge <= 0) return { type: 'road', y: roadHeight };
+  if (edge < sidewalkWidth) return { type: 'sidewalk', y: roadHeight + (sidewalkHeight - roadHeight) * clamp(edge / 0.24, 0, 1) };
   return { type: 'verge', y: 0.032 };
 }
 
-export function obstructionAt(p, radius = 0, layout) {
-  if (layout?.type === 'roundabout' && lengthBetween(p, layout.origin) < roundaboutLayout.inner + radius) return 'roundabout-island';
+export function obstructionAt(p, radius = 0) {
+  if (lengthBetween(p, roundaboutOrigin) < roundaboutLayout.inner + radius) return 'roundabout-island';
   const wall = bounds.spans.some((span) => distanceToSpan(p, span).distance2 < (0.27 + radius) ** 2);
   if (wall) return 'perimeter';
   for (const block of blocks) {
@@ -176,24 +253,33 @@ export function obstructionAt(p, radius = 0, layout) {
   return null;
 }
 
+const freightAvenue = streetById.get('freight-avenue');
+const freightAnchor = alongPath(freightAvenue, freightAvenue.length / 2);
 export const scenariosAt = {
   junction: [nodes.square, nodes.market].flatMap((node) => [0, Math.PI / 2, Math.PI, -Math.PI / 2].map((yaw) => ({ ...node, yaw }))),
-  street: [-128, -41, 56].flatMap((z) => [0, Math.PI].map((yaw) => ({ x: 0, z, yaw }))),
+  street: [...[-128, -41, 56].flatMap((z) => [0, Math.PI].map((yaw) => ({ x: 0, z, yaw }))),
+    freightAnchor, { ...freightAnchor, yaw: freightAnchor.yaw + Math.PI }],
 };
 
 function districtLoop(ids) {
   let position;
+  let origin;
+  const stations = new Set();
   const vertices = ids.flatMap((id, index) => {
     const street = streetById.get(id);
     if (!index) {
       const next = streetById.get(ids[1]);
       position = [next.from, next.to].includes(street.to) ? street.from : street.to;
+      origin = position;
     }
+    if (position !== street.from && position !== street.to) throw new Error(`Разрыв маршрута у улицы ${id}`);
+    stations.add(position);
     const reversed = street.to === position;
     position = reversed ? street.from : street.to;
     return (reversed ? [...street.waypoints].reverse() : street.waypoints).slice(0, -1);
   });
-  return makePath(rounded(vertices, 8.8, true));
+  if (position !== origin) throw new Error(`Маршрут от улицы ${ids[0]} не замкнут`);
+  return { ...makePath(rounded(vertices, 8.8, true)), stations };
 }
 
 export const trafficRoutes = [
@@ -201,4 +287,15 @@ export const trafficRoutes = [
   ['workshops', 'boulevard', 'market-west', 'old-town'],
   ['school-street', 'upper-lane', 'library', 'market-street', 'market-west'],
   ['market-east', 'park-drive', 'park-link', 'market-street'],
+  ['freight-link', 'freight-avenue', 'west-bypass', 'industrial-road', 'depot-road'],
+  ['orchard-road', 'reservoir-drive', 'west-market', 'old-town', 'industrial-road'],
+  ['orchard-lane', 'hillside', 'observatory-road', 'campus-drive', 'campus-lane', 'upper-lane', 'school-street', 'west-market', 'reservoir-drive'],
+  ['summit-road', 'hills-crossing', 'observatory-road'],
+  ['upper-terrace', 'marina-drive', 'marina-link', 'north-promenade', 'quay-approach', 'library', 'campus-lane'],
 ].map(districtLoop);
+
+export const circleTrafficRoute = makePath(Array.from({ length: 121 }, (_, i) => {
+  const angle = i * Math.PI / 60;
+  const radius = roundaboutLayout.lane - 1.83;
+  return { x: roundaboutOrigin.x - Math.sin(angle) * radius, z: roundaboutOrigin.z - Math.cos(angle) * radius };
+}));

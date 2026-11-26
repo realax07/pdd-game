@@ -50,6 +50,7 @@ test('проверка автошколы, изоляция, повторная 
   assert.equal((await read('')).status, 200);
   assert.equal((await read('api/progress')).status, 401);
   assert.equal((await read('assets/catalog.mjs')).status, 401);
+  assert.equal((await read('assets/road-polygons.mjs')).status, 401);
   assert.equal((await read('api/session', { method: 'POST' })).status, 401);
   assert.equal((await read('api/session', { method: 'POST', token: 'fixture-token-a', origin: 'https://external.example' })).status, 403);
   const signedIn = await read('api/session', { method: 'POST', token: 'fixture-token-a' });
@@ -60,10 +61,17 @@ test('проверка автошколы, изоляция, повторная 
   assert.equal((await read('assets/catalog.mjs', { cookie })).status, 200);
   assert.equal((await read('assets/district.mjs', { cookie })).status, 200);
   assert.equal((await read('assets/traffic.mjs', { cookie })).status, 200);
+  const road = await read('assets/road-polygons.mjs', { cookie });
+  assert.equal(road.status, 200);
+  assert.equal(JSON.parse((await road.text()).slice('export default '.length, -1)).asphalt.length, 1);
   assert.equal((await read('api/progress', { cookie })).status, 401);
 
   const drive = await (await read('api/drives', { method: 'POST', token: 'fixture-token-a', data: { mode: 'scenario_practice' } })).json();
   const params = { driveId: drive.id, scenarioId: 'speed', seed: 0, origin: { x: 0, z: -41, yaw: 0 } };
+  const round = await read('api/attempts', { method: 'POST', token: 'fixture-token-a', data: {
+    ...params, scenarioId: 'roundabout-drive', origin: { x: -228, z: 76, yaw: 0 },
+  } });
+  assert.equal(round.status, 201);
   assert.equal((await read('api/attempts', { method: 'POST', token: 'fixture-token-b', data: params })).status, 404);
   const attempt = await (await read('api/attempts', { method: 'POST', token: 'fixture-token-a', data: params })).json();
   const path = `api/attempts/${attempt.id}`;

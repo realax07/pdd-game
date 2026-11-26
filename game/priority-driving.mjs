@@ -135,8 +135,12 @@ export function progressPriority(episode, state) {
       const inBusLane = side > 0.3 && side < 4.2;
       const gap = actor.along - front;
       const waiting = episode.seconds >= 2.1 && !episode.busSeconds;
-      if (waiting && (gap > 15.5 || (gap > 7 && car.speed < 0.25))) episode.busSeconds = dt;
-      else if (episode.busSeconds) episode.busSeconds += dt;
+      const canLeave = waiting && (gap > 15.5 || (gap > 7 && car.speed < 0.25));
+      if (canLeave || episode.busSeconds) {
+        const busSeconds = (episode.busSeconds ?? 0) + dt;
+        episode.actorBraking = Boolean(state.vehicleBlocked?.(busActor({ ...episode, busSeconds })));
+        if (!episode.actorBraking) episode.busSeconds = busSeconds;
+      }
       if (inBusLane && forward && along > -11 && along < 8 && (waiting || episode.busSeconds < 2.05) && gap < 12) fail();
       if ((episode.busSeconds > 4.5 && along > 10) || along > 22) return finish();
       break;

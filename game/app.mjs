@@ -1,6 +1,7 @@
 import { chooseScenario, describeResult, drivingScenarios, getScenario, ruleCaption, ruleLink, scenarios } from './catalog.mjs';
 import { createWorld } from './city.mjs';
-import { perimeter, streets } from './district.mjs';
+import { perimeter } from './district.mjs';
+import roadPolygons from './road-polygons.mjs';
 import {
   advanceCar, episodeResult, makeEpisode, measure, nearAnchors, objective, signalLights, START, startCar, tickEpisode, toggleLights, trainingOrigin,
 } from './simulation.mjs';
@@ -117,6 +118,19 @@ function resultsMarkup(rules) {
   }).join('');
 }
 
+function mapPath(rings) {
+  const path = new Path2D();
+  for (const [first, ...rest] of rings) {
+    path.moveTo(...first);
+    for (const position of rest) path.lineTo(...position);
+    path.closePath();
+  }
+  return path;
+}
+
+const mapDistrict = mapPath([perimeter.map(({ x, z }) => [x, z])]);
+const mapRoads = mapPath(roadPolygons.asphalt.flat());
+
 function drawMap(ctx, car, episode) {
   const { width, height } = ctx.canvas;
   ctx.clearRect(0, 0, width, height);
@@ -124,27 +138,17 @@ function drawMap(ctx, car, episode) {
   ctx.translate(width / 2, height / 2);
   ctx.rotate(car.yaw);
   const scale = 0.65;
-  const coords = ({ x, z }) => [-(x - car.x) * scale, -(z - car.z) * scale];
-  const trace = (points) => {
-    ctx.beginPath();
-    ctx.moveTo(...coords(points[0]));
-    for (const point of points.slice(1)) ctx.lineTo(...coords(point));
-  };
-  trace(perimeter);
-  ctx.closePath();
+  ctx.save();
+  ctx.scale(-scale, -scale);
+  ctx.translate(-car.x, -car.z);
   ctx.fillStyle = '#293b37';
-  ctx.fill();
+  ctx.fill(mapDistrict);
   ctx.strokeStyle = '#536a5b';
-  ctx.lineWidth = 1.7;
-  ctx.stroke();
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  for (const street of streets) {
-    trace(street.points);
-    ctx.strokeStyle = street.half > 6 ? '#829899' : '#657978';
-    ctx.lineWidth = street.half * 0.89;
-    ctx.stroke();
-  }
+  ctx.lineWidth = 2;
+  ctx.stroke(mapDistrict);
+  ctx.fillStyle = '#7d908e';
+  ctx.fill(mapRoads, 'evenodd');
+  ctx.restore();
   if (episode) {
     ctx.fillStyle = '#ffcf76';
     ctx.beginPath();
@@ -213,7 +217,8 @@ export async function mount(root, account, token) {
 
   try {
     world = createWorld(elements.world);
-  } catch {
+  } catch (error) {
+    console.error('Не удалось создать трёхмерную сцену.', error);
     root.classList.add('no-webgl');
     notify('3D-графика недоступна. Проверьте WebGL в настройках браузера.', true);
   }
@@ -429,12 +434,12 @@ export async function mount(root, account, token) {
         episode = await createEpisode(scenarioId, origin, variantSeed);
         practice = { scenarioId, seed: variantSeed };
         car = startCar(origin, selected.startDistance ?? 33, selected.startSide, scenarioId !== 'running-lights');
-        world.setPracticeLayout(selected.layout ? { type: selected.layout, origin } : null);
+        world.setPracticeScenario(scenarioId);
       } else {
         episode = null;
         practice = null;
         car = startCar(START, 30);
-        world.setPracticeLayout(null);
+        world.setPracticeScenario();
       }
       rideResults = [];
       recent = [];
@@ -537,7 +542,7 @@ export async function mount(root, account, token) {
     if (episode) finish(episodeResult(episode, 'aborted'), true);
     drive = null;
     car = null;
-    world?.setPracticeLayout(null);
+    world?.setPracticeScenario();
     decisionAttempt = null;
     resultView = null;
     closeDialog();
@@ -572,8 +577,9 @@ export async function mount(root, account, token) {
     else if (action === 'variation' && practice) start('scenario_practice', practice.scenarioId, (practice.seed + 1) >>> 0);
   }
 
+  let lastDraw = -Infinity;
   function runFrame(now) {
-    const dt = Math.min((now - lastFrame) / 1000, 0.044);
+    const dt = Math.min((now - lastFrame) / 1000, 0.06);
     lastFrame = now;
     const moving = car && drive && !dialog && !authorizationLost;
     if (moving) {
@@ -582,13 +588,13 @@ export async function mount(root, account, token) {
         gas: input.has('KeyW') || input.has('ArrowUp'), reverse: input.has('KeyS') || input.has('ArrowDown'),
         left: input.has('KeyA') || input.has('ArrowLeft'), right: input.has('KeyD') || input.has('ArrowRight'), brake: braking,
         speedLimit: episode?.shown && episode.scenario.id === 'breakdown-hazard' ? 5 : 25,
-        layout: episode?.scenario.layout ? { type: episode.scenario.layout, origin: episode.origin } : null,
       };
-      advanceCar(car, keys, dt, world?.vehicles());
+      const vehicles = world.vehicles();
+      advanceCar(car, keys, dt, vehicles);
       cooldown = Math.max(0, cooldown - dt);
       neutralDistance += Math.abs(car.speed) * dt;
       if (episode) {
-        const result = tickEpisode(episode, car, dt);
+        const result = tickEpisode(episode, car, dt, vehicles);
         if (result) finish(result);
       }
       if (!episode && car.speed > 0.8) nextEpisode();
@@ -609,9 +615,9 @@ export async function mount(root, account, token) {
       hudTime = now;
     }
     const view = input.has('KeyZ') ? 'left' : input.has('KeyX') ? 'right' : carView;
-    if (world && (car || !reduceMotion || now - hudTime > 800)) {
+    if (world && (moving || now - lastDraw >= (car ? 90 : reduceMotion ? 800 : 0))) {
       world.draw(car, episode, view, now / 1000, input.has('Space') || input.has('KeyS') || input.has('ArrowDown'), moving || !car ? dt : 0);
-      if (!car && reduceMotion) hudTime = now;
+      lastDraw = now;
     }
     requestAnimationFrame(runFrame);
   }

@@ -1,10 +1,59 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { obstructionAt, perimeter, roadDistance, streets, surfaceAt, trafficRoutes } from '../game/district.mjs';
-import { advanceCar, makeEpisode, signalLights, startCar, toggleLights, trainingOrigin } from '../game/simulation.mjs';
+import { obstructionAt, perimeter, roadDistance, roundaboutOrigin, streets, surfaceAt, trafficRoutes } from '../game/district.mjs';
+import { markingStrip, roadMarkings } from '../game/road-markings.mjs';
+import { advanceCar, episodeVehicle, makeEpisode, measure, project, signalLights, startCar, tickEpisode, toggleLights, trainingOrigin } from '../game/simulation.mjs';
 import { advanceTraffic, createTraffic, mergeIntoTraffic, scriptedTraffic, trafficPose } from '../game/traffic.mjs';
+import { footprint, footprintsOverlap } from '../game/vehicle-collision.mjs';
+import { buildRoadPolygons } from '../server/road-geometry.mjs';
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+
+function containsRing(ring, { x, z }) {
+  let inside = false;
+  for (let i = 1; i < ring.length; i++) {
+    const [ax, az] = ring[i - 1];
+    const [bx, bz] = ring[i];
+    if ((az > z) !== (bz > z) && x < (bx - ax) * (z - az) / (bz - az) + ax) inside = !inside;
+  }
+  return inside;
+}
+
+const contains = (region, p) => region.some(([outline, ...holes]) => containsRing(outline, p) && !holes.some((hole) => containsRing(hole, p)));
+
+test('единый асфальт и тротуары примыкают на всех четырёх подходах к постоянному кругу', () => {
+  const { asphalt, sidewalks, island } = buildRoadPolygons();
+  assert.equal(asphalt.length, 1);
+  assert.equal(contains(asphalt, roundaboutOrigin), false);
+  assert.equal(contains([island], roundaboutOrigin), true);
+  assert.equal(obstructionAt(roundaboutOrigin), 'roundabout-island');
+  for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    const approach = { ...roundaboutOrigin, yaw };
+    for (let along = -28; along <= -9; along += 0.2) {
+      const lane = project(approach, 1.83, along);
+      assert.equal(contains(asphalt, lane), true);
+      assert.equal(contains(sidewalks, lane), false);
+    }
+    const side = yaw === 0 || yaw === -Math.PI / 2 ? 8.6 : 7.6;
+    const walk = project(approach, side, -27);
+    assert.equal(contains(sidewalks, walk), true);
+    assert.equal(contains(asphalt, walk), false);
+    assert.equal(surfaceAt(walk).type, 'sidewalk');
+  }
+});
+
+test('встречные направления отделены сплошными, попутные полосы сохраняют штрихи', () => {
+  for (const street of streets.filter(({ center }) => center)) {
+    const lines = roadMarkings.filter((mark) => mark.street === street);
+    const center = lines.filter(({ type }) => type === 'center');
+    assert.equal(center.length, street.center === 'double' ? 2 : 1);
+    for (const line of center) {
+      assert.ok(line.from > street.half && line.to < street.length - street.half);
+      assert.ok(markingStrip(line).flat().every((point) => roadDistance(point) < 0));
+    }
+    if (street.half >= 7) assert.ok(lines.some(({ type }) => type === 'lane'));
+  }
+});
 
 test('улицы разной ширины соединены с поворотами, а контур набережной совпадает с препятствием', () => {
   assert.ok(new Set(streets.map(({ half }) => half)).size > 4);
@@ -25,6 +74,15 @@ test('машина может переехать бордюр, меняет вы
   car.speed = 0;
   for (let frame = 0; frame < 91; frame++) advanceCar(car, { reverse: true }, 0.02);
   assert.equal(car.surface, 'road');
+});
+
+test('игрок тормозит перед поперечным автобусом даже при длинном кадре', () => {
+  const origin = { x: 0, z: 40, yaw: 0 };
+  const car = Object.assign(startCar(origin, 0), { speed: 24 });
+  const bus = { x: 0, z: 46, yaw: Math.PI / 2, length: 11.8, width: 2.51 };
+  advanceCar(car, { gas: true }, 0.45, [bus]);
+  assert.equal(car.bump, 'traffic');
+  assert.equal(car.z, origin.z);
 });
 
 test('трафик ездит по замкнутым дорогам, тормозя перед машиной, без скачка на стыке', () => {
@@ -55,6 +113,63 @@ test('автомобиль из эпизода сливается с обычн�
   advanceTraffic([merged], [], 0.05);
   assert.ok(distance(merged, staged) < 1.0);
   assert.ok(merged.speed > 0);
+});
+
+test('трафик проходит общие перекрёстки без пересечения кузовов и длительной блокировки', () => {
+  const actors = createTraffic();
+  const stalledFrames = new Map(actors.map(({ id }) => [id, 0]));
+  for (let frame = 0; frame < 6000; frame++) {
+    advanceTraffic(actors, [], 0.04);
+    const bodies = actors.map((actor) => footprint(actor));
+    for (let i = 0; i < actors.length; i++) {
+      const { id, speed } = actors[i];
+      const stopped = speed < 0.05 ? stalledFrames.get(id) + 1 : 0;
+      assert.ok(stopped < 1000, `${id} застрял на перекрёстке`);
+      stalledFrames.set(id, stopped);
+      for (let j = i + 1; j < bodies.length; j++) {
+        assert.equal(footprintsOverlap(bodies[i], bodies[j]), false, `Шаг ${frame}: ${id} и ${actors[j].id}`);
+      }
+    }
+  }
+});
+
+test('участник задания тормозит перед занятым местом и возобновляет движение', () => {
+  const origin = trainingOrigin('priority');
+  const episode = makeEpisode({ id: 'car', scenarioId: 'priority', origin, seed: 0 });
+  const player = startCar(origin, 21);
+  const obstacle = { ...project(origin, 17, -1.8), yaw: origin.yaw + Math.PI / 2 };
+  for (let frame = 0; frame < 60; frame++) {
+    tickEpisode(episode, player, 0.04, [obstacle]);
+    assert.equal(footprintsOverlap(footprint(episodeVehicle(episode)), footprint(obstacle)), false);
+  }
+  assert.equal(episode.actorBraking, true);
+  const stoppedAt = episodeVehicle(episode).side;
+  tickEpisode(episode, player, 0.04, []);
+  assert.ok(episodeVehicle(episode).side < stoppedAt);
+  assert.equal(episode.actorBraking, false);
+});
+
+test('постоянный круг проезжается обычным управлением с пропуском машины и первым съездом', () => {
+  const scenarioId = 'roundabout-drive';
+  const origin = trainingOrigin(scenarioId);
+  const episode = makeEpisode({ id: 'circle', scenarioId, origin, seed: 0 });
+  const car = startCar(origin, 33, 4.9);
+  const checkpoints = [[4.9, -24], [4.9, -20], [6.4, -15.3], [10.2, -10.9], [15.1, -6], [21.5, -3.1], [27, -1.9]];
+  const targets = checkpoints.map(([side, along]) => project(origin, side, along));
+  let target = 0;
+  let result;
+  for (let frame = 0; frame < 2400 && !result; frame++) {
+    if (target < targets.length - 1 && distance(car, targets[target]) < 1.1) target++;
+    const heading = Math.atan2(targets[target].x - car.x, targets[target].z - car.z) - car.yaw;
+    const steering = Math.atan2(Math.sin(heading), Math.cos(heading));
+    const wait = target === 1 && episode.seconds < 4.7;
+    const vehicles = [episodeVehicle(episode)];
+    advanceCar(car, { gas: !wait, brake: wait, left: steering > 0.06, right: steering < -0.06, speedLimit: 4.2 }, 1 / 120, vehicles);
+    assert.equal(car.bump, null);
+    result = tickEpisode(episode, car, 1 / 120, vehicles);
+  }
+  assert.equal(result?.outcome, 'passed');
+  assert.ok(measure(origin, car).side > 20);
 });
 
 test('аварийка включает обе стороны синхронно и сохраняет выбранный поворотник', () => {

@@ -1,5 +1,6 @@
-import { alongPath, nearestOnPath, trafficRoutes } from './district.mjs';
-import { episodeActor, measure, project } from './simulation.mjs';
+import { alongPath, circleTrafficRoute, junctions, nearestOnPath, trafficRoutes } from './district.mjs';
+import { episodeVehicle, measure, project } from './simulation.mjs';
+import { footprint, footprintsOverlap, movingFootprintsOverlap } from './vehicle-collision.mjs';
 
 const fleet = [
   ['wagon', 0xd1c1aa], ['hatch', 0xa7463e], ['crossover', 0x58728a], ['sedan', 0xc5cacc],
@@ -8,6 +9,14 @@ const fleet = [
 ];
 const wrap = (distance, length) => (distance % length + length) % length;
 const angle = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+const routeJunctions = new Map(trafficRoutes.map((route) => [route, junctions.filter(({ id }) => route.stations.has(id))
+  .map((node) => ({ ...node, along: nearestOnPath(route, node).along, clearance: node.radius + 3.5 }))]));
+
+function junctionDistance(actor, junction) {
+  const { route, distance, direction } = actor;
+  const ahead = wrap((junction.along - distance) * direction, route.length);
+  return ahead > route.length - junction.clearance - 2.5 ? ahead - route.length : ahead;
+}
 
 export function trafficPose(route, distance, direction, lane) {
   const sample = (offset) => alongPath(route, wrap(distance + offset, route.length));
@@ -19,17 +28,28 @@ export function trafficPose(route, distance, direction, lane) {
 }
 
 export function createTraffic() {
-  return fleet.map(([model, color], index) => {
-    const route = trafficRoutes[index % trafficRoutes.length];
-    const direction = index % 3 === 1 ? -1 : 1;
-    const distance = route.length * ((0.19 + index * 0.231) % 1);
+  const actors = [];
+  for (let index = 0; index <= 24; index++) {
+    const [model, color] = fleet[index % fleet.length];
+    const onCircle = index === 24;
+    const route = onCircle ? circleTrafficRoute : trafficRoutes[index % trafficRoutes.length];
+    const direction = !onCircle && index % 3 === 1 ? -1 : 1;
+    let distance = route.length * ((0.19 + index * 0.231) % 1);
     const lane = index % 3 === 0 ? 2.6 : 1.83;
-    const cruise = 7.1 + index % 5;
-    return {
+    const cruise = onCircle ? 6.2 : 7.1 + index % 5;
+    let pose = trafficPose(route, distance, direction, lane);
+    const entries = routeJunctions.get(route) ?? [];
+    while (entries.some((entry) => Math.abs(junctionDistance({ route, direction, distance }, entry)) <= entry.clearance)
+      || actors.some((actor) => footprintsOverlap(footprint(pose, 0.45), footprint(actor)))) {
+      distance = wrap(distance + 7.3, route.length);
+      pose = trafficPose(route, distance, direction, lane);
+    }
+    actors.push({
       id: `traffic-${index}`, model, color, route, direction, distance, lane, cruise, speed: cruise * 0.7,
-      brake: false, ...trafficPose(route, distance, direction, lane),
-    };
-  });
+      brake: false, ...pose,
+    });
+  }
+  return actors;
 }
 
 function follow(actor, others) {
@@ -48,37 +68,73 @@ function follow(actor, others) {
   return Math.min(target, actor.cruise - Math.min(4.4, Math.abs(angle(actor.yaw, planned.yaw)) * 4.2));
 }
 
+function routePose(actor, distance, weight = actor.merge?.weight ?? 0) {
+  const pose = trafficPose(actor.route, distance, actor.direction, actor.lane);
+  if (weight) {
+    pose.x += actor.merge.x * weight;
+    pose.z += actor.merge.z * weight;
+    pose.yaw += actor.merge.yaw * weight;
+  }
+  return pose;
+}
+
+function reserveIntersections(actors, targets) {
+  const approaches = new Map();
+  actors.forEach((actor, index) => {
+    for (const junction of routeJunctions.get(actor.route) ?? []) {
+      const distance = junctionDistance(actor, junction);
+      const remaining = distance - junction.clearance;
+      if (remaining >= 18) continue;
+      if (!approaches.has(junction.id)) approaches.set(junction.id, []);
+      approaches.get(junction.id).push({ index, distance, remaining });
+    }
+  });
+  for (const drivers of approaches.values()) {
+    drivers.sort((a, b) => a.distance - b.distance);
+    for (const { index, remaining } of drivers.slice(1)) {
+      // Keep vehicles outside the junction while the leading one clears it.
+      targets[index] = Math.min(targets[index], Math.sqrt(7 * Math.max(0, remaining)));
+    }
+  }
+}
+
 export function advanceTraffic(actors, obstacles, dt) {
   if (dt <= 0) return;
-  const occupants = [...actors.map(({ id, x, z, yaw, speed, length, width }) => ({ id, x, z, yaw, speed, length, width })), ...obstacles];
-  for (const actor of actors) {
-    const target = Math.max(0, follow(actor, occupants));
-    const rate = target < actor.speed ? 7.3 : 2.1;
-    actor.brake = actor.speed - target > 0.5;
-    actor.speed += Math.sign(target - actor.speed) * Math.min(Math.abs(target - actor.speed), rate * dt);
-    actor.distance = wrap(actor.distance + actor.speed * dt * actor.direction, actor.route.length);
-    const next = trafficPose(actor.route, actor.distance, actor.direction, actor.lane);
-    if (actor.merge) {
-      actor.merge.weight = Math.max(0, actor.merge.weight - dt * 0.34);
-      const { weight, x, z, yaw } = actor.merge;
-      next.x += x * weight;
-      next.z += z * weight;
-      next.yaw += yaw * weight;
-      if (weight === 0) delete actor.merge;
+  const others = [...actors, ...obstacles];
+  const targets = actors.map((actor) => Math.max(0, follow(actor, others)));
+  reserveIntersections(actors, targets);
+  const occupied = others.map((actor) => footprint(actor));
+  for (let index = 0; index < actors.length; index++) {
+    const actor = actors[index];
+    const target = targets[index];
+    const rate = target < actor.speed ? 8.2 : 2.1;
+    const speed = actor.speed + Math.sign(target - actor.speed) * Math.min(Math.abs(target - actor.speed), rate * dt);
+    const distance = wrap(actor.distance + speed * dt * actor.direction, actor.route.length);
+    const weight = Math.max(0, (actor.merge?.weight ?? 0) - dt * 0.34);
+    const next = routePose(actor, distance, weight);
+    if (movingFootprintsOverlap(actor, next, occupied.filter((_, other) => other !== index))) {
+      actor.brake = true;
+      actor.speed = 0;
+      continue;
     }
-    Object.assign(actor, next);
+    actor.brake = actor.speed - target > 0.5;
+    Object.assign(actor, next, { speed, distance });
+    if (weight) actor.merge.weight = weight;
+    else delete actor.merge;
+    occupied[index] = footprint(actor);
   }
 }
 
 export function scriptedTraffic(episode) {
-  const actor = episodeActor(episode);
+  const actor = episodeVehicle(episode);
   if (!actor || !['car', 'bus'].includes(actor.kind)) return null;
-  const speed = actor.speed ?? (episode.seconds > 0.45 ? episode.variant.otherSpeed * (episode.scenario.id === 'lane' ? 1.25 : 1) : 0);
+  const speed = episode.actorBraking ? 0 : actor.speed
+    ?? ((episode.actorSeconds ?? episode.seconds) > 0.45 ? episode.variant.otherSpeed * (episode.scenario.id === 'lane' ? 1.25 : 1) : 0);
   const readyToMerge = actor.side < -28 || (episode.scenario.id === 'arrow-right' && actor.side > 28)
     || (actor.along < -29 && episode.scenario.id === 'left') || actor.along > 30;
   return {
-    id: episode.id, ...project(episode.origin, actor.side, actor.along), yaw: actor.yaw,
-    speed, readyToMerge, model: actor.kind === 'bus' ? 'bus' : 'crossover', color: 0xb67955,
+    id: actor.id, x: actor.x, z: actor.z, yaw: actor.yaw,
+    speed, brake: episode.actorBraking, readyToMerge, model: actor.kind === 'bus' ? 'bus' : 'crossover', color: 0xb67955,
     indicator: actor.indicator, ...(actor.kind === 'bus' ? { length: 11.8, width: 2.51 } : {}),
   };
 }

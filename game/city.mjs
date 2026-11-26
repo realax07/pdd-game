@@ -1,8 +1,11 @@
 import * as THREE from './three/three.module.js';
-import { alongPath, blocks, junctions, nearestOnPath, parks, perimeter, roadDistance, streets, surfaceAt, waterfront } from './district.mjs';
-import { episodeActor, episodeSignal, project, railState, signalLights } from './simulation.mjs';
+import { alongPath, blocks, circleTrafficRoute, parks, perimeter, roadDistance, roadHeight, roundaboutOrigin, sidewalkHeight, streets, surfaceAt, waterfront } from './district.mjs';
+import { episodeActor, episodeSignal, episodeVehicle, project, railState, signalLights } from './simulation.mjs';
 import { advanceTraffic, createTraffic, mergeIntoTraffic, scriptedTraffic } from './traffic.mjs';
 import { officerPhase, roundaboutLayout } from './priority-driving.mjs';
+import { markingStrip, roadMarkings } from './road-markings.mjs';
+import roadPolygons from './road-polygons.mjs';
+import { footprint, footprintsOverlap } from './vehicle-collision.mjs';
 
 const plane = new THREE.PlaneGeometry(1, 1);
 const cube = new THREE.BoxGeometry(1, 1, 1);
@@ -408,33 +411,46 @@ function tree(parent, x, z, random) {
   parent.add(bark, leaves);
 }
 
-function ribbon(parent, samples, offsets, surface) {
-  const vertices = [];
-  const uv = [];
-  const faces = [];
-  const columns = offsets.length;
-  let travelled = 0;
-  samples.forEach((sample, i) => {
-    if (i) travelled += Math.hypot(sample.x - samples[i - 1].x, sample.z - samples[i - 1].z);
-    offsets.forEach(([side, y], j) => {
-      const p = project(sample, side, 0);
-      vertices.push(p.x, y, p.z);
-      uv.push(j / (columns - 1), travelled / 18);
-      if (i && j) {
-        const k = i * columns + j;
-        faces.push(k - columns - 1, k - columns, k, k - columns - 1, k, k - 1);
-      }
-    });
-  });
-  if (!faces.length) return;
+function groundMesh(parent, vertices, faces, surface) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geometry.setIndex(faces);
   geometry.computeVertexNormals();
   const mesh = new THREE.Mesh(geometry, surface);
   mesh.receiveShadow = true;
   parent.add(mesh);
+}
+
+function pavedArea(parent, polygons, height, surface) {
+  const points = (ring) => ring.slice(0, -1).map(([x, z]) => new THREE.Vector2(x, -z));
+  const shapes = polygons.map(([outline, ...courtyards]) => {
+    const shape = new THREE.Shape(points(outline));
+    shape.holes = courtyards.map((hole) => new THREE.Path(points(hole)));
+    return shape;
+  });
+  const geometry = new THREE.ShapeGeometry(shapes);
+  const uvs = geometry.getAttribute('uv');
+  for (let index = 0; index < uvs.count; index++) uvs.setXY(index, uvs.getX(index) / 11, uvs.getY(index) / 11);
+  const mesh = new THREE.Mesh(geometry, surface);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = height;
+  mesh.receiveShadow = true;
+  parent.add(mesh);
+}
+
+function curbFaces(parent, polygons, bottom, top, surface) {
+  const vertices = [];
+  const faces = [];
+  for (const ring of polygons.flat()) {
+    for (let index = 1; index < ring.length; index++) {
+      const [x0, z0] = ring[index - 1];
+      const [x1, z1] = ring[index];
+      const start = vertices.length / 3;
+      vertices.push(x0, bottom, z0, x1, bottom, z1, x1, top, z1, x0, top, z0);
+      faces.push(start, start + 1, start + 2, start, start + 2, start + 3);
+    }
+  }
+  groundMesh(parent, vertices, faces, surface);
 }
 
 function disk(parent, x, z, radius, height, surface) {
@@ -450,72 +466,34 @@ function roadway(parent, random) {
   const asphalt = canvasTexture(192, 192, (ctx, width, height) => {
     const image = ctx.createImageData(width, height);
     for (let i = 0; i < image.data.length; i += 4) {
-      const x = i / 4 % width;
       const aggregate = Math.round((random() - 0.5) * 12);
-      const wear = 2 * Math.cos(x / width * Math.PI * 8);
-      image.data[i] = 76 + aggregate + wear;
-      image.data[i + 1] = 79 + aggregate + wear;
-      image.data[i + 2] = 80 + aggregate + wear;
+      image.data[i] = 72 + aggregate;
+      image.data[i + 1] = 76 + aggregate;
+      image.data[i + 2] = 78 + aggregate;
       image.data[i + 3] = 255;
     }
     ctx.putImageData(image, 0, 0);
   });
-  asphalt.wrapT = THREE.RepeatWrapping;
-  const road = new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.97, side: THREE.DoubleSide });
-  const paving = new THREE.MeshStandardMaterial({ color: 0xb2a797, roughness: 0.91, side: THREE.DoubleSide });
-  const centerline = new THREE.MeshStandardMaterial({ color: 0xd7d6ca, roughness: 0.92, side: THREE.DoubleSide });
-  const marks = [];
-  streets.forEach((street, index) => {
-    const samples = Array.from({ length: Math.ceil(street.length / 1.6) + 1 }, (_, i) => alongPath(street, i * 1.6));
-    ribbon(parent, samples, [[-street.half, 0.016 + index * 0.00013], [street.half, 0.016 + index * 0.00013]], road);
-    for (const side of [-1, 1]) {
-      let stretch = [];
-      for (const sample of samples) {
-        const at = project(sample, side * (street.half + 0.85), 0);
-        if (roadDistance(at) > 0.48) stretch.push(sample);
-        else {
-          ribbon(parent, stretch, curb(street.half, side), paving);
-          stretch = [];
-        }
-      }
-      ribbon(parent, stretch, curb(street.half, side), paving);
-    }
-    for (let d = 12; d < street.length - 11; d += 6.7) {
-      const sample = alongPath(street, d);
-      if (junctions.some((node) => Math.hypot(sample.x - node.x, sample.z - node.z) < node.radius + 2.6)) continue;
-      if (street.half > 6) {
-        for (const side of [-3.54, 3.54]) marks.push({ ...project(sample, side, 0), yaw: sample.yaw, width: 0.13, length: 3.15 });
-      }
-      if (street.half >= 4.7) marks.push({ ...sample, width: 0.14, length: 3.4 });
-    }
-    if (street.id === 'station' || street.id === 'boulevard' || street.id === 'market-street') {
-      for (const side of [-1, 1]) {
-        for (let d = 17; d < street.length - 11; d += 6.6) {
-          const sample = alongPath(street, d);
-          const p = project(sample, side * 6.97, 0);
-          marks.push({ ...p, yaw: sample.yaw, width: 0.11, length: 6.59 });
-        }
-      }
-    }
-  });
-  junctions.forEach(({ x, z, radius }) => disk(parent, x, z, radius, 0.019, road));
-  const mesh = new THREE.InstancedMesh(plane, centerline, marks.length);
-  const dummy = new THREE.Object3D();
-  marks.forEach(({ x, z, yaw, width, length }, index) => {
-    dummy.position.set(x, 0.027, z);
-    dummy.rotation.set(0, yaw, 0);
-    dummy.rotateX(-Math.PI / 2);
-    dummy.scale.set(width, length, 1);
-    dummy.updateMatrix();
-    mesh.setMatrixAt(index, dummy.matrix);
-  });
-  mesh.receiveShadow = true;
-  parent.add(mesh);
-}
+  asphalt.wrapS = asphalt.wrapT = THREE.RepeatWrapping;
+  const road = new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.97 });
+  const paving = material(0xb3ab9d);
+  const concrete = new THREE.MeshStandardMaterial({ color: 0xa59b89, roughness: 0.93, side: THREE.DoubleSide });
+  pavedArea(parent, roadPolygons.asphalt, roadHeight, road);
+  pavedArea(parent, roadPolygons.sidewalks, sidewalkHeight, paving);
+  curbFaces(parent, roadPolygons.sidewalks, roadHeight, sidewalkHeight, concrete);
+  pavedArea(parent, [roadPolygons.island], 0.29, material(0x74875d));
+  curbFaces(parent, [roadPolygons.island], roadHeight, 0.29, concrete);
 
-function curb(half, side) {
-  const edges = [[side * half, 0.012], [side * (half + 0.13), 0.143], [side * (half + 2.53), 0.143], [side * (half + 2.65), 0.032]];
-  return side < 0 ? edges.reverse() : edges;
+  const vertices = [];
+  const faces = [];
+  for (const mark of roadMarkings) {
+    markingStrip(mark).forEach((pair, index) => {
+      const start = vertices.length / 3;
+      for (const { x, z } of pair) vertices.push(x, roadHeight + 0.012, z);
+      if (index) faces.push(start - 2, start - 1, start + 1, start - 2, start + 1, start);
+    });
+  }
+  groundMesh(parent, vertices, faces, new THREE.MeshStandardMaterial({ color: 0xdeddd1, roughness: 0.94, side: THREE.DoubleSide }));
 }
 
 function polygon(parent, vertices, y, surface) {
@@ -606,7 +584,35 @@ function cityBlock(parent, config, skin) {
   parent.add(house);
 }
 
+function instanceCityMeshes(root) {
+  root.updateMatrixWorld(true);
+  const groups = new Map();
+  const position = new THREE.Vector3();
+  root.traverse((mesh) => {
+    if (!mesh.isMesh || ![cube, plane, trunk, canopy].includes(mesh.geometry)) return;
+    position.setFromMatrixPosition(mesh.matrixWorld);
+    const materialKey = Array.isArray(mesh.material) ? mesh.material.map(({ id }) => id).join(',') : mesh.material.id;
+    const key = `${Math.floor(position.x / 58)}:${Math.floor(position.z / 58)}:${mesh.geometry.id}:${materialKey}:${mesh.castShadow}:${mesh.receiveShadow}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(mesh);
+  });
+  for (const meshes of groups.values()) {
+    if (meshes.length < 2) continue;
+    const [first] = meshes;
+    const instances = new THREE.InstancedMesh(first.geometry, first.material, meshes.length);
+    instances.castShadow = first.castShadow;
+    instances.receiveShadow = first.receiveShadow;
+    meshes.forEach((mesh, index) => {
+      instances.setMatrixAt(index, mesh.matrixWorld);
+      mesh.removeFromParent();
+    });
+    instances.computeBoundingSphere();
+    root.add(instances);
+  }
+}
+
 function buildCity(scene) {
+  const city = new THREE.Group();
   const random = seeded(2483);
   const skin = new Map();
   const colors = {
@@ -614,21 +620,23 @@ function buildCity(scene) {
     market: ['#ccbc9e', '#606d61'], school: ['#bfab85', '#7e785d'], depot: ['#888f87', '#686c67'],
     station: ['#c5aa8e', '#786d61'], library: ['#b3a594', '#78675a'],
   };
-  flat(scene, 690, 620, 36, 0, -0.035, 0x71815b);
-  polygon(scene, [...waterfront, { x: 108, z: 211 }, { x: 173, z: 231 }, { x: 303, z: 220 }, { x: 277, z: -182 }, { x: 178, z: -193 }],
+  flat(city, 960, 900, -72, 0, -0.035, 0x71815b);
+  polygon(city, [...waterfront, { x: 92, z: 326 }, { x: 348, z: 332 }, { x: 339, z: -195 }, { x: 173, z: -193 }],
     -0.021, new THREE.MeshStandardMaterial({ color: 0x4c899b, roughness: 0.29, metalness: 0.12, side: THREE.DoubleSide }));
-  polygon(scene, waterfront.map(({ x, z }) => ({ x: x - 5.5, z })).concat([...waterfront].reverse()),
-    0.009, new THREE.MeshStandardMaterial({ color: 0xb8ab96, roughness: 0.91, side: THREE.DoubleSide }));
+  polygon(city, waterfront.map(({ x, z }) => ({ x: x - 5.5, z })).concat([...waterfront].reverse()),
+    0.005, new THREE.MeshStandardMaterial({ color: 0xb8ab96, roughness: 0.91, side: THREE.DoubleSide }));
   perimeter.forEach((a, index) => {
     const b = perimeter[(index + 1) % perimeter.length];
-    rail(scene, a, b, index >= 5 && index < 11 ? 0x3e5255 : 0x777267, index >= 5 && index < 11);
+    const atWater = waterfront.includes(a) && waterfront.includes(b);
+    rail(city, a, b, atWater ? 0x3e5255 : 0x777267, atWater);
   });
-  roadway(scene, random);
+  roadway(city, random);
+  decorateRoundabout(city, roundaboutOrigin);
   for (const config of blocks) {
     const floors = Math.max(1, Math.round(config.height / 3.05));
     const key = `${config.type}-${floors}`;
     if (!skin.has(key)) skin.set(key, facade(colors[config.type], random, floors, ['market', 'school', 'station'].includes(config.type)));
-    cityBlock(scene, config, skin.get(key));
+    cityBlock(city, config, skin.get(key));
   }
   for (const park of parks) {
     const group = new THREE.Group();
@@ -651,7 +659,7 @@ function buildCity(scene) {
       box(group, 2.1, 0.32, 0.07, x, 0.73, 2.87, 0x785b45);
       for (const leg of [-0.75, 0.75]) box(group, 0.09, 0.48, 0.51, x + leg, 0.27, 2.62, 0x4b5150);
     }
-    scene.add(group);
+    city.add(group);
   }
   for (const street of streets) {
     for (let d = 18; d < street.length - 14; d += (street.half >= 6 ? 24 : 31)) {
@@ -661,26 +669,28 @@ function buildCity(scene) {
       const outer = project(p, side * (street.half + 5.0), 0);
       if (roadDistance(outside) < 0.5) continue;
       const height = street.half >= 6 ? 6.6 : 4.35;
-      box(scene, 0.105, height, 0.105, outside.x, height / 2 + 0.08, outside.z, 0x59635d);
+      box(city, 0.105, height, 0.105, outside.x, height / 2 + 0.08, outside.z, 0x59635d);
       const inroad = project(p, side * (street.half + 0.34), 0);
-      segment(scene, outside, inroad, 0.075, 0.08, height, 0x59635d);
-      box(scene, 0.4, 0.12, 0.21, inroad.x, height - 0.03, inroad.z, 0x434c49);
-      if (random() > 0.25 && roadDistance(outer) > 2.9) tree(scene, outer.x, outer.z, random);
+      segment(city, outside, inroad, 0.075, 0.08, height, 0x59635d);
+      box(city, 0.4, 0.12, 0.21, inroad.x, height - 0.03, inroad.z, 0x434c49);
+      if (random() > 0.25 && roadDistance(outer) > 2.9) tree(city, outer.x, outer.z, random);
     }
   }
-  for (let i = 0; i < 57; i++) {
-    const x = -125 - random() * 63;
-    const z = -147 + random() * 307;
-    if (roadDistance({ x, z }) > 14) tree(scene, x, z, random);
+  for (let i = 0; i < 148; i++) {
+    const x = -116 - random() * 258;
+    const z = -269 + random() * 558;
+    if (roadDistance({ x, z }) > 14) tree(city, x, z, random);
   }
   for (let i = 0; i < 24; i++) {
     const x = 260 + random() * 45;
     const z = -170 + random() * 365;
-    tree(scene, x, z, random);
+    tree(city, x, z, random);
   }
-  cityLabel(scene, 'НАБЕРЕЖНАЯ', 137, 2.24, 57, -Math.PI / 2, 5.7);
-  box(scene, 0.07, 2.2, 0.08, 137.05, 1.1, 55, 0x646d65);
-  box(scene, 0.07, 2.2, 0.08, 137.05, 1.1, 59, 0x646d65);
+  cityLabel(city, 'НАБЕРЕЖНАЯ', 137, 2.24, 57, -Math.PI / 2, 5.7);
+  box(city, 0.07, 2.2, 0.08, 137.05, 1.1, 55, 0x646d65);
+  box(city, 0.07, 2.2, 0.08, 137.05, 1.1, 59, 0x646d65);
+  instanceCityMeshes(city);
+  scene.add(city);
 }
 
 function signMap(kind, limit) {
@@ -963,21 +973,11 @@ function markStop(parent, origin, along) {
   flat(parent, 6.9, 0.38, line.x, line.z, 0.049, 0xf5eedc).rotateZ(origin.yaw);
 }
 
-function roundaboutRoad(parent, origin) {
+function decorateRoundabout(parent, origin) {
   const { inner, outer } = roundaboutLayout;
-  const asphalt = new THREE.Mesh(new THREE.RingGeometry(inner - 0.03, outer, 100), material(0x646a6b));
-  asphalt.rotation.x = -Math.PI / 2;
-  asphalt.position.set(origin.x, 0.055, origin.z);
-  asphalt.receiveShadow = true;
-  parent.add(asphalt);
-  const curb = new THREE.Mesh(new THREE.CylinderGeometry(inner, inner + 0.11, 0.24, 80), material(0xaba49a));
-  curb.position.set(origin.x, 0.16, origin.z);
-  curb.receiveShadow = curb.castShadow = true;
-  parent.add(curb);
-  disk(parent, origin.x, origin.z, inner - 0.24, 0.285, 0x74875d);
   const ring = new THREE.Mesh(new THREE.RingGeometry(inner + 0.3, inner + 0.45, 100), material(0xe6e5d9));
   ring.rotation.x = -Math.PI / 2;
-  ring.position.set(origin.x, 0.065, origin.z);
+  ring.position.set(origin.x, roadHeight + 0.013, origin.z);
   parent.add(ring);
   const random = seeded(118003);
   tree(parent, origin.x - 1.5, origin.z + 0.8, random);
@@ -988,11 +988,15 @@ function roundaboutRoad(parent, origin) {
     plant.scale.y = 0.62;
     parent.add(plant);
   }
-  roadSign(parent, origin, 7.7, -roundaboutLayout.outer - 3, 'roundabout');
-  roadSign(parent, origin, 9.15, -roundaboutLayout.outer - 2.4, 'yield');
-  for (let i = 0; i < 4; i++) {
-    const p = project(origin, 0.45 + i * 1.76, -roundaboutLayout.outer - 0.6);
-    flat(parent, 0.92, 0.32, p.x, p.z, 0.061, 0xe8e5da).rotateZ(origin.yaw);
+  for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    const approach = { ...origin, yaw };
+    const half = Math.sin(yaw) < -0.5 || Math.cos(yaw) > 0.5 ? 7.3 : 6.3;
+    roadSign(parent, approach, half + 0.65, -outer - 2.8, 'roundabout');
+    roadSign(parent, approach, half + 1.79, -outer - 2.25, 'yield');
+    for (let i = 0; i < 4; i++) {
+      const p = project(approach, 0.55 + i * (half - 1.12) / 3, -outer - 0.6);
+      flat(parent, 0.9, 0.28, p.x, p.z, roadHeight + 0.018, 0xe8e5da).rotateZ(yaw);
+    }
   }
 }
 
@@ -1112,9 +1116,11 @@ function railway(parent, origin) {
 
 export function createWorld(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.4));
+  let pixelRatio = Math.min(devicePixelRatio, 1.25);
+  renderer.setPixelRatio(pixelRatio);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
   const scene = new THREE.Scene();
@@ -1137,7 +1143,7 @@ export function createWorld(canvas) {
   const markers = new Map();
   const fleet = createTraffic();
   const models = new Map();
-  let protectedRoutes = new Set();
+  let practiceOnCircle = false;
   scene.add(car, interior, person);
   for (const actor of fleet) addModel(actor);
   const camera = new THREE.PerspectiveCamera(58, 1, 0.11, 430);
@@ -1152,8 +1158,6 @@ export function createWorld(canvas) {
   let exitBulbs = [];
   let crossingEquipment = null;
   let officer = null;
-  let roundDecoration = null;
-  let layout = null;
   let fixedActor = null;
   let fixedModel = null;
   let scripted = null;
@@ -1161,6 +1165,9 @@ export function createWorld(canvas) {
   let lastCamera = null;
   let lastWidth = 0;
   let lastHeight = 0;
+  let shadowTime = -Infinity;
+  let frameSampleStart = 0;
+  let frameSampleCount = 0;
 
   function decorate(episode) {
     bulbs = [];
@@ -1171,19 +1178,16 @@ export function createWorld(canvas) {
       crossingEquipment.train.visible = false;
       crossingEquipment = null;
     }
-    if (!episode) return;
+    if (!episode || episode.scenario.layout === 'roundabout') return;
     const { origin, scenario, variant } = episode;
     if (officer) {
       scene.remove(officer);
       officer = null;
     }
-    const key = `${origin.x}:${origin.z}:${origin.yaw}`;
+    const key = `${origin.x}:${origin.z}`;
     if (markers.has(key)) scene.remove(markers.get(key));
     const ephemeral = new THREE.Group();
-    if (scenario.layout === 'roundabout') {
-      roundDecoration = ephemeral;
-      roundaboutRoad(ephemeral, origin);
-    } else markers.set(key, ephemeral);
+    markers.set(key, ephemeral);
     scene.add(ephemeral);
     if (['signal', 'left', 'flashing-junction', 'blocked-junction', 'arrow-right', 'traffic-officer', 'tram-priority-drive', 'finishing-green', 'second-light'].includes(scenario.id)) {
       const arrow = scenario.id === 'arrow-right';
@@ -1246,12 +1250,12 @@ export function createWorld(canvas) {
     const mesh = vehicle(actor.color, actor.model);
     mesh.userData.spin = 0;
     models.set(actor.id, mesh);
-    mesh.visible = !protectedRoutes.has(actor.route);
+    mesh.visible = isActiveVehicle(actor);
     scene.add(mesh);
   }
 
   function moveModel(mesh, pose, dt) {
-    mesh.position.set(pose.x, (pose.y ?? surfaceAt(pose, layout).y) + 0.02, pose.z);
+    mesh.position.set(pose.x, (pose.y ?? surfaceAt(pose).y) + 0.02, pose.z);
     mesh.rotation.set(pose.pitch ?? 0, pose.yaw, 0, 'YXZ');
     mesh.userData.brakeLeft.material.emissiveIntensity = pose.brake ? 2.25 : 0.5;
     mesh.userData.brakeRight.material.emissiveIntensity = pose.brake ? 2.25 : 0.5;
@@ -1266,15 +1270,24 @@ export function createWorld(canvas) {
     scripted = null;
   }
 
+  function isActiveVehicle(actor) {
+    return !practiceOnCircle || actor.route !== circleTrafficRoute;
+  }
+
+  function spawnIsClear(actor, player) {
+    const at = footprint(actor, 0.08);
+    return ![...fleet.filter(isActiveVehicle), player].some((other) => other && footprintsOverlap(at, footprint(other)));
+  }
+
   function updateTraffic(episode, player, dt) {
     if (scripted && scripted.id !== episode?.id) release();
     const active = episode && episode.id !== mergedEpisode ? scriptedTraffic(episode) : null;
-    if (active) {
+    if (active && (models.has(active.id) || spawnIsClear(active, player))) {
       if (!models.has(active.id)) addModel(active);
       scripted = active;
       if (active.readyToMerge) release();
     }
-    const visibleFleet = protectedRoutes.size ? fleet.filter((actor) => !protectedRoutes.has(actor.route)) : fleet;
+    const visibleFleet = practiceOnCircle ? fleet.filter(isActiveVehicle) : fleet;
     const occupants = [player, scripted, fixedActor].filter(Boolean);
     const kind = episode?.scenario.id;
     const mustStop = (kind === 'signal' || kind === 'finishing-green') && episodeSignal(episode) === 'red'
@@ -1288,7 +1301,7 @@ export function createWorld(canvas) {
       for (const lane of [1.83, 5.25]) occupants.push({ ...project(episode.origin, lane, 9.1), yaw: episode.origin.yaw, speed: 0, length: 1.5 });
     }
     advanceTraffic(visibleFleet, occupants, dt);
-    if (player && fleet.length > 20) {
+    if (player && fleet.length > 32) {
       const outOfView = fleet.findIndex((actor) => {
         if (actor.id.startsWith('traffic-')) return false;
         const dx = actor.x - player.x;
@@ -1307,11 +1320,7 @@ export function createWorld(canvas) {
     if (scripted) moveModel(models.get(scripted.id), scripted, dt);
   }
 
-  function setPracticeLayout(next) {
-    if (roundDecoration) {
-      scene.remove(roundDecoration);
-      roundDecoration = null;
-    }
+  function setPracticeScenario(scenarioId) {
     if (officer) {
       scene.remove(officer);
       officer = null;
@@ -1321,11 +1330,8 @@ export function createWorld(canvas) {
       fixedModel = null;
       fixedActor = null;
     }
-    layout = next;
-    protectedRoutes = next?.type === 'roundabout'
-      ? new Set(fleet.map(({ route }) => route).filter((route) => nearestOnPath(route, next.origin).distance2 < 29 ** 2))
-      : new Set();
-    for (const actor of fleet) models.get(actor.id).visible = !protectedRoutes.has(actor.route);
+    practiceOnCircle = scenarioId === 'roundabout-drive';
+    for (const actor of fleet) models.get(actor.id).visible = isActiveVehicle(actor);
   }
 
   function lightBulbs(lights, signal, time) {
@@ -1358,12 +1364,15 @@ export function createWorld(canvas) {
 
     const actor = episode && episodeActor(episode);
     if (actor && (actor.kind === 'tram' || actor.kind === 'circle-car')) {
-      if (!fixedModel) {
+      const next = { ...episodeVehicle(episode, actor), brake: episode.actorBraking };
+      if (!fixedModel && spawnIsClear(next, player)) {
         fixedModel = vehicle(0xb85448, actor.kind === 'tram' ? 'tram' : 'hatch');
         scene.add(fixedModel);
       }
-      fixedActor = { ...actor, ...project(episode.origin, actor.side, actor.along), id: `fixed-${episode.id}` };
-      moveModel(fixedModel, fixedActor, dt);
+      if (fixedModel) {
+        fixedActor = next;
+        moveModel(fixedModel, fixedActor, dt);
+      }
     }
     if (officer && episode?.scenario.id === 'traffic-officer') {
       const phase = officerPhase(episode.seconds);
@@ -1417,8 +1426,31 @@ export function createWorld(canvas) {
     else camera.position.lerp(destination, 0.33);
     lastCamera = menu ? 'menu' : view;
     camera.lookAt(aim);
-    sun.target.position.set(pose.x, 0, pose.z + 8);
-    sun.position.copy(sun.target.position).add(new THREE.Vector3(-34, 50, -28));
+    if (time - shadowTime >= 0.055) {
+      sun.target.position.set(pose.x, 0, pose.z + 8);
+      sun.position.copy(sun.target.position);
+      sun.position.x -= 34;
+      sun.position.y = 50;
+      sun.position.z -= 28;
+      renderer.shadowMap.needsUpdate = true;
+      shadowTime = time;
+    }
+
+    if (player && dt > 0 && document.visibilityState === 'visible') {
+      if (!frameSampleStart) frameSampleStart = time;
+      frameSampleCount += 1;
+      if (time - frameSampleStart >= 2) {
+        if (frameSampleCount / (time - frameSampleStart) < 42 && pixelRatio > 0.8) {
+          pixelRatio = Math.max(0.8, pixelRatio - 0.15);
+          renderer.setPixelRatio(pixelRatio);
+        }
+        frameSampleStart = time;
+        frameSampleCount = 0;
+      }
+    } else {
+      frameSampleStart = 0;
+      frameSampleCount = 0;
+    }
 
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
@@ -1432,6 +1464,6 @@ export function createWorld(canvas) {
     renderer.render(scene, camera);
   }
 
-  return { draw, setPracticeLayout,
-    vehicles: () => [...fleet.filter((actor) => !protectedRoutes.has(actor.route)), ...[scripted, fixedActor].filter(Boolean)] };
+  return { draw, setPracticeScenario,
+    vehicles: () => [...fleet.filter(isActiveVehicle), ...[scripted, fixedActor].filter(Boolean)] };
 }
