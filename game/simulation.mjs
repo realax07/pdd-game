@@ -1,0 +1,285 @@
+import { getScenario, variantOf } from './catalog.mjs';
+import { obstructionAt, scenariosAt, start, surfaceAt, trainingStreet } from './district.mjs';
+import { evaluateAdvanced } from './advanced-driving.mjs';
+import { busActor, circleActor, finishingGreenAt, progressPriority } from './priority-driving.mjs';
+
+export const START = start;
+
+export function project(origin, side, along) {
+  const sin = Math.sin(origin.yaw);
+  const cos = Math.cos(origin.yaw);
+  return { x: origin.x - cos * side + sin * along, z: origin.z + sin * side + cos * along };
+}
+
+export function measure(origin, point) {
+  const x = point.x - origin.x;
+  const z = point.z - origin.z;
+  const sin = Math.sin(origin.yaw);
+  const cos = Math.cos(origin.yaw);
+  return { side: -cos * x + sin * z, along: sin * x + cos * z };
+}
+
+export function startCar(origin = START, distance = 32, side = 1.8, lowBeam = true) {
+  const spawn = project(origin, side, -distance);
+  return { ...spawn, y: surfaceAt(spawn).y, pitch: 0, yaw: origin.yaw, speed: 0, steer: 0, indicator: null, hazards: false, lowBeam, bump: null, surface: 'road' };
+}
+
+export function toggleLights(car, light) {
+  if (light === 'hazards') car.hazards = !car.hazards;
+  else if (light === 'headlights') car.lowBeam = !car.lowBeam;
+  else car.indicator = car.indicator === light ? null : light;
+}
+
+export function signalLights(car, time) {
+  const flash = Math.floor(time * 3.2) % 2 === 0;
+  return {
+    left: flash && (car.hazards || car.indicator === 'left'),
+    right: flash && (car.hazards || car.indicator === 'right'),
+  };
+}
+
+function carCollision(pose, direction, nearby, layout) {
+  const point = project(pose, 0, direction * 1.34);
+  const fixed = obstructionAt(point, 0.87, layout) ?? obstructionAt(pose, 0.85, layout);
+  if (fixed) return fixed;
+  for (const other of nearby) {
+    const half = ((other.length ?? 4.5) - 2) / 2;
+    if (Math.hypot(pose.x - other.x, pose.z - other.z) > 4.4 + half) continue;
+    const samples = Math.ceil(half * 1.6) + 1;
+    const clearance = (other.width ?? 1.94) / 2 + 0.74;
+    for (let index = 0; index < samples; index++) {
+      const offset = -half + 2 * half * index / (samples - 1);
+      const body = project(other, 0, offset);
+      if (Math.hypot(body.x - point.x, body.z - point.z) < clearance) return 'traffic';
+    }
+  }
+  return null;
+}
+
+export function advanceCar(car, input, dt, nearby = []) {
+  if (dt <= 0) return car;
+  const current = surfaceAt(car, input.layout);
+  const reverse = input.reverse && !input.gas && !input.brake;
+  const gas = input.gas && !input.brake;
+  const movingOpposite = (gas && car.speed < 0) || (reverse && car.speed > 0);
+  const surfaceLimit = current.type === 'road' ? 25 : current.type === 'sidewalk' ? 8.5 : 5.8;
+  const targetLimit = Math.min(surfaceLimit, input.speedLimit ?? 25);
+  if (input.brake || movingOpposite) car.speed = Math.sign(car.speed) * Math.max(0, Math.abs(car.speed) - 11 * dt);
+  else if (gas) car.speed += (car.speed > targetLimit ? -7.2 : Math.min((targetLimit - car.speed) / dt, 3.9 - car.speed * 0.11)) * dt;
+  else if (reverse) car.speed = Math.max(-4, car.speed - 2.7 * dt);
+  else car.speed = Math.sign(car.speed) * Math.max(0, Math.abs(car.speed) - ((current.type === 'road' ? 1.1 : 2.35) + Math.abs(car.speed) * 0.05) * dt);
+
+  const steering = Number(Boolean(input.left)) - Number(Boolean(input.right));
+  car.steer += (steering - car.steer) * (1 - Math.exp(-dt * 11));
+  const steeringGain = Math.min(Math.abs(car.speed) * 0.23, 1.35, 14 / Math.max(8, Math.abs(car.speed)));
+  const yaw = car.yaw + car.steer * dt * Math.sign(car.speed) * steeringGain;
+  const next = { ...project({ x: car.x, z: car.z, yaw }, 0, car.speed * dt), yaw };
+  car.bump = Math.abs(car.speed) > 0.01 ? carCollision(next, Math.sign(car.speed), nearby, input.layout) : null;
+  if (car.bump) {
+    car.yaw = yaw;
+    car.speed *= 0.35;
+  } else {
+    Object.assign(car, next);
+  }
+  const front = surfaceAt(project(car, 0, 1.25), input.layout);
+  const rear = surfaceAt(project(car, 0, -1.25), input.layout);
+  const ground = surfaceAt(car, input.layout);
+  const response = 1 - Math.exp(-dt * 10);
+  car.y += ((front.y + rear.y + 2 * ground.y) / 4 - car.y) * response;
+  car.pitch += ((rear.y - front.y) * 0.26 - car.pitch) * response;
+  car.surface = ground.type;
+  return car;
+}
+
+export function nearAnchors(car) {
+  const anchors = {};
+  for (const [kind, candidates] of Object.entries(scenariosAt)) {
+    anchors[kind] = candidates.find((layout) => {
+      if (Math.cos(layout.yaw - car.yaw) < 0.93) return false;
+      const { side, along } = measure(layout, car);
+      return along >= -48 && along <= -30 && side > 0.3 && side < 6.4;
+    });
+    if (!anchors[kind]) delete anchors[kind];
+  }
+  return anchors;
+}
+
+export function trainingOrigin(id) {
+  if (id === 'rail-crossing') return { x: 0, z: 96, yaw: 0 };
+  if (id === 'tram-priority-drive') return { x: 0, z: 0, yaw: 0 };
+  return getScenario(id).location === 'junction' ? START : trainingStreet;
+}
+
+export function makeEpisode({ id, scenarioId, origin, seed }) {
+  return {
+    id, scenario: getScenario(scenarioId), origin, seed,
+    variant: variantOf(scenarioId, seed), shown: false, seconds: 0, elapsed: 0,
+    topSpeed: 0, stopped: 0, indicatorTime: 0, violations: new Set(), committed: false,
+    startedInLane: null,
+  };
+}
+
+export function episodeSignal(episode) {
+  if (['left', 'blocked-junction', 'traffic-officer', 'tram-priority-drive', 'second-light'].includes(episode.scenario.id)) return 'green';
+  if (episode.scenario.id === 'finishing-green') return episode.seconds < finishingGreenAt ? 'red' : 'green';
+  if (episode.scenario.id === 'flashing-junction') return 'flashing-yellow';
+  if (episode.scenario.id === 'arrow-right') return 'red';
+  return episode.seconds < episode.variant.redSeconds ? 'red' : 'green';
+}
+
+export function railState(episode) {
+  const { seconds, variant } = episode;
+  const raised = Math.max(0, Math.min(1, (seconds - variant.redSeconds + 2) / 2));
+  return { raised, red: raised < 1, trainSide: 54 - Math.max(0, seconds - 0.7) * 15 };
+}
+
+export function episodeActor(episode) {
+  const { id } = episode.scenario;
+  const t = episode.seconds;
+  const move = Math.max(0, t - 0.45) * episode.variant.otherSpeed;
+  switch (id) {
+    case 'priority':
+    case 'equal':
+    case 'flashing-junction':
+    case 'main-road-bend-drive':
+      return { side: 28 - move, along: -1.8, yaw: episode.origin.yaw + Math.PI / 2, kind: 'car' };
+    case 'roundabout-drive': {
+      const path = circleActor(t);
+      return { ...path, yaw: episode.origin.yaw + path.relativeYaw };
+    }
+    case 'tram-priority-drive':
+      return { side: Math.max(-56, 39 - Math.max(0, t - 0.8) * 7.8), along: -1.8, yaw: episode.origin.yaw + Math.PI / 2, kind: 'tram', length: 12.6, width: 2.62, speed: t > 13 ? 0 : 7.8 };
+    case 'bus-departure-drive':
+      return busActor(episode);
+    case 'finishing-green':
+      return { side: 28 - Math.max(0, t - 3.1) * 8.8, along: -1.8, yaw: episode.origin.yaw + Math.PI / 2, kind: 'car' };
+    case 'arrow-right':
+      return { side: -28 + move, along: -1.8, yaw: episode.origin.yaw - Math.PI / 2, kind: 'car' };
+    case 'blocked-junction':
+      return { side: episode.startedInLane > 3.55 ? 5.25 : 1.8,
+        along: 11.8 + Math.max(0, t - episode.variant.redSeconds + 3) * 5.4, yaw: episode.origin.yaw, kind: 'car' };
+    case 'left':
+    case 'uncontrolled-left':
+      return { side: -1.8, along: 28 - move, yaw: episode.origin.yaw + Math.PI, kind: 'car' };
+    case 'pedestrian':
+      return { side: Math.max(-8.8, 8.4 - Math.max(0, t - 0.1) * 1.65), along: 0, yaw: episode.origin.yaw + Math.PI / 2, kind: 'person' };
+    case 'turning-pedestrian':
+      return { side: 10.1, along: Math.max(-9, 8.1 - Math.max(0, t - 0.45) * 1.68), yaw: episode.origin.yaw + Math.PI, kind: 'person' };
+    case 'lane':
+      return { side: 5.3, along: -33 + move * 1.25, yaw: episode.origin.yaw, kind: 'car' };
+    case 'start-from-curb':
+      return { side: 1.8, along: -46 + move * 1.25, yaw: episode.origin.yaw, kind: 'car' };
+    default:
+      return null;
+  }
+}
+
+export function episodeResult(episode, preferred) {
+  const outcome = episode.violations.size ? 'failed' : preferred;
+  return {
+    outcome, shown: episode.shown, violations: [...episode.violations].sort(),
+    evidence: { seconds: Math.round(episode.seconds * 100) / 100, speed: Math.round(episode.topSpeed * 10) / 10 },
+  };
+}
+
+export function tickEpisode(episode, car, dt) {
+  const { scenario, origin, variant } = episode;
+  const { along, side } = measure(origin, car);
+  episode.elapsed += dt;
+  if (!episode.shown && along >= -26 && along < 0 && side > 0 && side < 7.5) {
+    episode.shown = true;
+    episode.startedInLane = side;
+  }
+  if (!episode.shown) {
+    if (episode.elapsed > 35 || along > 8 || Math.abs(side) > 14 || along < -60) return episodeResult(episode, 'aborted');
+    return null;
+  }
+
+  episode.seconds += dt;
+  const kph = Math.abs(car.speed) * 3.6;
+  episode.topSpeed = Math.max(episode.topSpeed, kph);
+  const actor = episodeActor(episode);
+  const forward = car.speed > 0.35;
+  const followsLane = Math.cos(car.yaw - origin.yaw) > 0.9;
+  const front = along + 2.2;
+  const fail = (code = 'decision') => episode.violations.add(code);
+  const finish = (outcome = 'passed') => episodeResult(episode, outcome);
+
+  switch (scenario.id) {
+    case 'speed':
+    case 'residential-speed':
+      if (front >= -18 && along < 18 && kph > variant.speedLimit + 0.5) fail();
+      if (along >= 18 && side > 0 && side < 7.5) return finish();
+      break;
+    case 'signal':
+      if (front >= -8.4 && forward && side > 0 && side < 7.5) {
+        if (!episode.committed && episodeSignal(episode) === 'red') fail();
+        episode.committed = true;
+      }
+      if (episode.committed && along >= 11 && side > 0 && side < 7.5) return finish();
+      break;
+    case 'priority':
+    case 'equal':
+    case 'flashing-junction':
+      if (front >= -5.5 && side > 0 && side < 7.5 && forward) {
+        if (!episode.committed && actor.side > side - 5 && actor.side < side + variant.otherSpeed * 2.6) fail();
+        episode.committed = true;
+      }
+      if (episode.committed && along >= 11 && side > 0 && side < 7.5) return finish();
+      break;
+    case 'pedestrian':
+      if (front >= -1.1 && along < 2 && forward && actor.side >= side - 1.8 && actor.side <= side + 2) fail();
+      if (along >= 6 && side > 0 && side < 7.5) return finish();
+      break;
+    case 'left':
+    case 'uncontrolled-left': {
+      const turnedLeft = Math.sin(car.yaw - origin.yaw) > 0.55;
+      if (turnedLeft && side < 1 && along > -7 && along < 8 && forward && !episode.committed) {
+        if (actor.along > -6 && actor.along < variant.otherSpeed * 2.6) fail();
+        episode.committed = true;
+      }
+      if (episode.committed && turnedLeft && side < -10 && Math.abs(along) < 7.4) return finish();
+      break;
+    }
+    case 'lane':
+      episode.indicatorTime = car.indicator === 'right' && !car.hazards ? episode.indicatorTime + dt : 0;
+      if (side > 3.55 && episode.startedInLane < 3.55 && along > -14 && along < 20 && !episode.committed) {
+        if (variant.paint === 'solid') fail('marking');
+        if (episode.indicatorTime < 0.35) fail('indicator');
+        if (actor.along > along - 10 && actor.along < along + 6) fail('traffic');
+        episode.committed = true;
+      }
+      if (variant.paint === 'solid' && along >= 18 && !episode.committed && side > 0 && side < 3.5) return finish();
+      if (variant.paint === 'dashed' && episode.committed && side >= 4.5 && side <= 6.7 && forward && followsLane) return finish();
+      if (episode.violations.has('marking') || along > 22) return finish('aborted');
+      break;
+    case 'stop': {
+      const atCurb = followsLane && side > 4.45 && side < 6.7;
+      episode.stopped = kph < 0.7 && atCurb && along >= -15 && along < 28 ? episode.stopped + dt : 0;
+      if (episode.stopped > 1.45) {
+        if (variant.stopSign === '3.27' && along < 9) fail();
+        return finish();
+      }
+      break;
+    }
+    default: {
+      const state = { along, side, front, kph, actor, forward, followsLane, car, dt, fail, finish };
+      const advanced = evaluateAdvanced(episode, state) ?? progressPriority(episode, state);
+      if (advanced) return advanced;
+      if (scenario.layout === 'roundabout') return null;
+    }
+  }
+
+  if (episode.seconds > 115 || along > 28 || along < -46 || Math.abs(side) > 13.5) return finish('aborted');
+  return null;
+}
+
+export function objective(episode) {
+  if (episode.scenario.id === 'lane' && episode.variant.paint === 'solid') {
+    return 'Проедьте прямо в своей полосе. Соседняя полоса отделена сплошной линией.';
+  }
+  if (episode.scenario.id === 'stop' && episode.variant.stopSign === '3.27') {
+    return 'Остановитесь у правого края для посадки пассажира там, где запрет уже не действует.';
+  }
+  return episode.scenario.instruction;
+}

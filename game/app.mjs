@@ -1,0 +1,680 @@
+import { chooseScenario, describeResult, drivingScenarios, getScenario, ruleCaption, ruleLink, scenarios } from './catalog.mjs';
+import { createWorld } from './city.mjs';
+import { perimeter, streets } from './district.mjs';
+import {
+  advanceCar, episodeResult, makeEpisode, measure, nearAnchors, objective, signalLights, START, startCar, tickEpisode, toggleLights, trainingOrigin,
+} from './simulation.mjs';
+
+const modeLabels = { free_drive: 'Свободная езда', scenario_practice: 'Отработка ситуаций' };
+const outcomes = { passed: 'Выполнено', failed: 'Ошибка', aborted: 'Прервано', invalid: 'Сбой ситуации' };
+const date = new Intl.DateTimeFormat('ru', { dateStyle: 'medium', timeStyle: 'short' });
+
+const layout = `
+  <canvas id="world" class="world" tabindex="-1" aria-label="Трёхмерный город"></canvas>
+  <div id="scrim" class="scrim"></div>
+  <header class="top-bar" id="top-bar">
+    <button class="brand" data-action="menu"><span class="brand-mark" aria-hidden="true"></span> Тренажёр ПДД</button>
+    <span class="top-actions"><span id="local-label" class="local-label" hidden>Локальная версия</span><a id="school" class="button button-quiet" href="/cabinet">В кабинет</a></span>
+  </header>
+  <main id="menu" class="screen screen-menu">
+    <div class="menu-content">
+      <h1>Городской<br>тренажёр ПДД<span>.</span></h1>
+      <p class="intro">Практикуйте правила за рулём.</p>
+      <div class="menu-actions">
+        <button class="mode-button mode-primary" data-action="free"><span class="mode-icon icon-road" aria-hidden="true"></span><span><strong>Свободная езда</strong><small>Город и ситуации по ходу поездки</small></span></button>
+        <button class="mode-button" data-action="catalog"><span class="mode-icon icon-target" aria-hidden="true"></span><span><strong>Отработка ситуаций</strong><small>Выберите правило и повторите манёвр</small></span></button>
+        <button class="mode-button" data-action="stats"><span class="mode-icon icon-chart" aria-hidden="true"></span><span><strong>Моя статистика</strong><small>Прогресс, попытки и ошибки</small></span></button>
+      </div>
+    </div>
+  </main>
+  <main id="catalog" class="screen screen-inner" hidden>
+    <button class="button button-quiet back" data-action="menu">Главное меню</button>
+    <h1>Отработка ситуаций</h1>
+    <div class="tool-row catalog-tools">
+      <label>Тема ПДД <select id="categories"><option value="all">Все темы</option></select></label>
+      <label>Формат <select id="catalog-format"><option value="all">Все форматы</option><option value="driving">За рулём</option><option value="decision">Разбор решений</option></select></label>
+      <label>Поиск <input id="rule-search" type="search" placeholder="Например, 13.11 или круг"></label>
+    </div>
+    <div id="scenario-cards" class="scenario-grid"></div>
+  </main>
+  <main id="decision" class="screen screen-inner" hidden>
+    <button class="button button-quiet back" data-action="catalog">К ситуациям</button>
+    <div id="decision-content" class="decision-card"></div>
+  </main>
+  <main id="stats" class="screen screen-inner" hidden>
+    <button class="button button-quiet back" data-action="menu">Главное меню</button>
+    <h1>Моя статистика</h1>
+    <div class="tool-row catalog-tools"><label>Режим <select id="mode-filter"><option value="all">Все режимы</option><option value="free_drive">Свободная езда</option><option value="scenario_practice">Отработка ситуаций</option></select></label>
+      <label>Формат <select id="stats-format"><option value="all">Все форматы</option><option value="driving">За рулём</option><option value="decision">Разбор решений</option></select></label></div>
+    <div id="stats-content" aria-live="polite"></div>
+  </main>
+  <section id="driving" class="driving" aria-label="Приборы и задания" hidden>
+    <div class="drive-top"><div class="drive-mode" id="drive-mode"></div><button class="button button-dark" data-action="pause">Пауза <kbd>Esc</kbd></button></div>
+    <div class="task" id="task"><div class="task-type" id="task-type"></div><h2 id="task-title"></h2><p id="task-objective"></p></div>
+    <div id="toast" class="toast" role="status" hidden></div>
+    <div class="bottom-hud">
+      <div class="instruments"><button id="left-lamp" class="turn-lamp" data-action="left" aria-label="Левый поворотник" aria-keyshortcuts="Q" aria-pressed="false" title="Левый поворотник (Q)">◀</button><div class="speed"><output id="speed">0</output><span>км/ч</span></div><button id="right-lamp" class="turn-lamp" data-action="right" aria-label="Правый поворотник" aria-keyshortcuts="E" aria-pressed="false" title="Правый поворотник (E)">▶</button></div>
+      <div class="drive-buttons"><button id="hazard" class="button button-dark hazard" data-action="hazards" aria-keyshortcuts="H" aria-pressed="false"><span aria-hidden="true">△</span> Аварийка <kbd>H</kbd></button><button id="headlights" class="button button-dark" data-action="headlights" aria-keyshortcuts="L" aria-pressed="true">Ближний свет <kbd>L</kbd></button><button class="button button-dark" data-action="camera">Камера <kbd>C</kbd></button><button class="button button-dark" data-action="controls">Управление</button></div>
+      <div class="map-area"><canvas id="map" width="156" height="156" aria-label="Карта района"></canvas></div>
+    </div>
+    <span id="save-status" class="save-status" role="status" hidden></span>
+    <span id="surface-status" class="surface-status" hidden></span>
+  </section>
+  <div id="dialog-shade" class="dialog-shade" hidden><section id="dialog" class="dialog" role="dialog" aria-modal="true" tabindex="-1"></section></div>
+  <div id="notice" class="notice" role="status" hidden></div>
+`;
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function apiRequest(path, method, payload, token) {
+  const headers = {};
+  if (payload) headers['Content-Type'] = 'application/json';
+  if (token) headers['X-Session-Token'] = token;
+  const response = await fetch(`./api/${path}`, {
+    method, headers,
+    body: payload ? JSON.stringify(payload) : undefined,
+    signal: AbortSignal.timeout(6500),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new HttpError(response.status, data.error);
+  return data;
+}
+
+const seed = () => crypto.getRandomValues(new Uint32Array(1))[0];
+const statusLabel = { passed: 'Пройдено', failed: 'Нужно повторить', seen: 'Показано' };
+const primary = (action, text) => `<button class="button button-primary" data-action="${action}">${text}</button>`;
+const secondary = (action, text) => `<button class="button button-dark" data-action="${action}">${text}</button>`;
+const percent = (passed, failed) => passed + failed ? `${Math.round(100 * passed / (passed + failed))}%` : '—';
+
+function getQueue(userId) {
+  const key = `pdd-game:pending:${userId}`;
+  const data = new Map();
+  try {
+    const entries = JSON.parse(localStorage.getItem(key) ?? '[]');
+    entries.forEach(([id, result]) => data.set(id, result));
+  } catch {
+    // A blocked or full browser store still allows in-memory retries.
+  }
+  return {
+    data,
+    save() {
+      try { localStorage.setItem(key, JSON.stringify([...data])); } catch { /* Keep the in-memory queue. */ }
+    },
+  };
+}
+
+function resultsMarkup(rules) {
+  const groups = Map.groupBy(rules, ({ outcome, reason }) => `${outcome}\n${reason}`);
+  return [...groups.values()].map((group) => {
+    const [{ outcome, reason }] = group;
+    const links = group.map(({ rule }) => `<a href="${ruleLink(rule)}" target="_blank" rel="noopener noreferrer">${ruleCaption(rule)}</a>`);
+    return `<li class="rule-result"><span class="result-point ${outcome}"></span><div>${links.join(' · ')}<p>${reason}</p></div></li>`;
+  }).join('');
+}
+
+function drawMap(ctx, car, episode) {
+  const { width, height } = ctx.canvas;
+  ctx.clearRect(0, 0, width, height);
+  ctx.save();
+  ctx.translate(width / 2, height / 2);
+  ctx.rotate(car.yaw);
+  const scale = 0.65;
+  const coords = ({ x, z }) => [-(x - car.x) * scale, -(z - car.z) * scale];
+  const trace = (points) => {
+    ctx.beginPath();
+    ctx.moveTo(...coords(points[0]));
+    for (const point of points.slice(1)) ctx.lineTo(...coords(point));
+  };
+  trace(perimeter);
+  ctx.closePath();
+  ctx.fillStyle = '#293b37';
+  ctx.fill();
+  ctx.strokeStyle = '#536a5b';
+  ctx.lineWidth = 1.7;
+  ctx.stroke();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  for (const street of streets) {
+    trace(street.points);
+    ctx.strokeStyle = street.half > 6 ? '#829899' : '#657978';
+    ctx.lineWidth = street.half * 0.89;
+    ctx.stroke();
+  }
+  if (episode) {
+    ctx.fillStyle = '#ffcf76';
+    ctx.beginPath();
+    if (episode.scenario.layout === 'roundabout') {
+      ctx.arc(-(episode.origin.x - car.x) * scale, -(episode.origin.z - car.z) * scale, 8, 0, Math.PI * 2);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ffcf76';
+      ctx.stroke();
+      ctx.beginPath();
+    }
+    ctx.arc(-(episode.origin.x - car.x) * scale, -(episode.origin.z - car.z) * scale, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  ctx.fillStyle = '#a8f2d7';
+  ctx.beginPath();
+  ctx.moveTo(width / 2, height / 2 - 8);
+  ctx.lineTo(width / 2 - 6, height / 2 + 6);
+  ctx.lineTo(width / 2 + 6, height / 2 + 6);
+  ctx.closePath();
+  ctx.fill();
+}
+
+export async function mount(root, account, token) {
+  root.innerHTML = layout;
+  const request = (path, method = 'GET', payload) => apiRequest(path, method, payload, token);
+  const find = (id) => root.querySelector(`#${id}`);
+  const elements = Object.fromEntries([...root.querySelectorAll('[id]')].map((node) => [node.id, node]));
+  const input = new Set();
+  const queue = getQueue(account.userId);
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const map = elements.map.getContext('2d');
+  let world;
+  let screen = 'menu';
+  let drive = null;
+  let car = null;
+  let episode = null;
+  let carView = 'chase';
+  let dialog = null;
+  let dialogFocus = null;
+  let latest = {};
+  let recent = [];
+  let rideResults = [];
+  let practice = null;
+  let decisionAttempt = null;
+  let resultView = null;
+  let cooldown = 0;
+  let assigning = false;
+  let busy = false;
+  let flushing = null;
+  let authorizationLost = false;
+  let chosenCategory = 'all';
+  let statsVersion = 0;
+  let nextOffset = null;
+  let toastTimeout;
+  let noticeTimeout;
+  let neutralDistance = 0;
+  let lastFrame = performance.now();
+  let hudTime = 0;
+
+  elements['local-label'].hidden = !account.local;
+  elements.school.hidden = account.local;
+  for (const category of new Set(scenarios.map((scenario) => scenario.category))) {
+    elements.categories.add(new Option(category, category));
+  }
+
+  try {
+    world = createWorld(elements.world);
+  } catch {
+    root.classList.add('no-webgl');
+    notify('3D-графика недоступна. Проверьте WebGL в настройках браузера.', true);
+  }
+
+  function notify(message, keep = false) {
+    clearTimeout(noticeTimeout);
+    elements.notice.hidden = !message;
+    elements.notice.textContent = message;
+    if (message && !keep) noticeTimeout = setTimeout(() => { elements.notice.hidden = true; }, 4700);
+  }
+
+  function toast(message) {
+    clearTimeout(toastTimeout);
+    elements.toast.textContent = message;
+    elements.toast.hidden = !message;
+    if (message) toastTimeout = setTimeout(() => { elements.toast.hidden = true; }, 4300);
+  }
+
+  function show(view) {
+    screen = view;
+    for (const name of ['menu', 'catalog', 'decision', 'stats', 'driving']) elements[name].hidden = name !== view;
+    elements['top-bar'].hidden = view === 'driving';
+    elements.scrim.dataset.screen = view;
+    root.classList.toggle('playing', view === 'driving');
+    if (view === 'catalog') showCatalog();
+    if (view === 'stats') showStats();
+    if (view !== 'driving') window.scrollTo(0, 0);
+  }
+
+  function openDialog(type, html) {
+    input.clear();
+    if (!dialog) dialogFocus = document.activeElement;
+    dialog = type;
+    elements.dialog.innerHTML = html;
+    elements['dialog-shade'].hidden = false;
+    elements.driving.inert = true;
+    elements.dialog.focus();
+  }
+
+  function closeDialog() {
+    dialog = null;
+    elements['dialog-shade'].hidden = true;
+    elements.driving.inert = false;
+    if (dialogFocus?.isConnected) dialogFocus.focus();
+    dialogFocus = null;
+  }
+
+  function handleError(error) {
+    if (error.status === 401) {
+      authorizationLost = true;
+      if (screen === 'driving') {
+        openDialog('auth', `<h2>Сессия завершилась</h2><p>Войдите в автошколу, чтобы продолжить. Отложенные попытки привязаны к вашему аккаунту.</p><div class="dialog-actions">${primary('login', 'Войти в автошколу')}</div>`);
+      } else notify('Сессия завершилась. Войдите в автошколу и снова откройте игру.', true);
+    } else notify(error.status ? error.message : 'Не удалось связаться с сервером. Попробуйте снова.');
+  }
+
+  function flush() {
+    if (flushing) return flushing;
+    if (authorizationLost || !queue.data.size) return null;
+    flushing = sendResults().finally(() => { flushing = null; });
+    return flushing;
+  }
+
+  async function sendResults() {
+    elements['save-status'].hidden = false;
+    elements['save-status'].textContent = 'Сохраняем результат…';
+    try {
+      for (const [id, result] of queue.data) {
+        try {
+          await request(`attempts/${id}`, 'PUT', result);
+        } catch (error) {
+          if (![400, 404, 409].includes(error.status)) throw error;
+          if (error.status !== 409) notify('Одна из попыток не принята сервером.');
+        }
+        queue.data.delete(id);
+        queue.save();
+      }
+      elements['save-status'].hidden = true;
+    } catch (error) {
+      elements['save-status'].textContent = 'Результат ждёт отправки';
+      if (error.status === 401) handleError(error);
+    }
+  }
+
+  function showCatalog() {
+    const format = elements['catalog-format'].value;
+    const term = elements['rule-search'].value.trim().toLocaleLowerCase('ru');
+    const matches = scenarios.filter((scenario) => {
+      if (chosenCategory !== 'all' && scenario.category !== chosenCategory) return false;
+      if (format !== 'all' && (scenario.format ?? 'driving') !== format) return false;
+      const searchable = [scenario.title, scenario.category, ...scenario.rules.map(ruleCaption)].join(' ').toLocaleLowerCase('ru');
+      return term.split(/\s+/).every((part) => searchable.includes(part));
+    });
+    elements['scenario-cards'].innerHTML = matches.map((scenario) => `
+      <article class="scenario-card">
+        <small>${scenario.category} · ${scenario.format === 'decision' ? 'Разбор решения' : 'За рулём'}</small><h2>${scenario.title}</h2><p>${scenario.instruction}</p>
+        <div class="scenario-action">${latest[scenario.id] ? `<span class="state ${latest[scenario.id]}">${statusLabel[latest[scenario.id]]}</span>` : '<span></span>'}
+        <button class="button button-dark" data-action="practice" data-scenario="${scenario.id}">${scenario.format === 'decision' ? 'Разобрать' : 'Отработать'}</button></div>
+      </article>`).join('') || '<p>По этим фильтрам ситуаций нет.</p>';
+  }
+
+  function showDecision(result = null) {
+    const { scenario, seed: variantSeed } = decisionAttempt;
+    const options = scenario.options.map((_, index) => (index + variantSeed) % scenario.options.length);
+    elements['decision-content'].innerHTML = `
+      <p class="task-type">${scenario.category}</p><h1>${scenario.title}</h1><p class="decision-question">${scenario.instruction}</p>
+      <div class="decision-options">${options.map((index) => `
+        <button class="button button-dark decision-option${index === result?.correctAnswer ? ' correct' : ''}${index === result?.answer && result.outcome === 'failed' ? ' incorrect' : ''}"
+          type="button" data-action="answer" data-answer="${index}" ${result ? 'disabled' : ''}>${scenario.options[index]}${index === result?.correctAnswer ? '<strong>Верный вариант</strong>' : ''}${index === result?.answer && result.outcome === 'failed' ? '<strong>Ваш ответ</strong>' : ''}</button>`).join('')}</div>
+      ${result ? `<section class="decision-feedback" aria-live="polite"><h2>${result.outcome === 'passed' ? 'Верное решение' : 'Разбор ошибки'}</h2><ul class="rule-results">${resultsMarkup(result.rules)}</ul></section>
+      <div class="dialog-actions">${primary('repeat-decision', 'Повторить')}${secondary('catalog', 'К ситуациям')}${secondary('stats', 'Моя статистика')}</div>` : ''}`;
+    elements['decision-content'].querySelector(result ? 'h2' : 'h1')?.setAttribute('tabindex', '-1');
+    elements['decision-content'].querySelector(result ? 'h2' : 'h1')?.focus();
+  }
+
+  async function startDecision(scenario, variantSeed) {
+    if (busy || authorizationLost) return;
+    busy = true;
+    const initial = screen;
+    try {
+      const current = await request('drives', 'POST', { mode: 'scenario_practice' });
+      const { id } = await request('attempts', 'POST', { driveId: current.id, scenarioId: scenario.id, seed: variantSeed, origin: START });
+      if (screen !== initial) return;
+      decisionAttempt = { id, scenario, seed: variantSeed };
+      show('decision');
+      showDecision();
+    } catch (error) {
+      handleError(error);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function answerDecision(answer) {
+    if (!decisionAttempt || busy) return;
+    const current = decisionAttempt;
+    busy = true;
+    try {
+      const result = await request(`attempts/${current.id}`, 'PUT', { answer });
+      latest[current.scenario.id] = result.outcome;
+      if (decisionAttempt === current && screen === 'decision') showDecision(result);
+    } catch (error) {
+      handleError(error);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function showStats(offset = 0) {
+    const tag = ++statsVersion;
+    const mode = elements['mode-filter'].value;
+    const format = elements['stats-format'].value;
+    if (!offset) elements['stats-content'].textContent = 'Загружаем результаты…';
+    try {
+      await flush();
+      const progress = await request(`progress?mode=${mode}&format=${format}&offset=${offset}`);
+      if (tag !== statsVersion || screen !== 'stats') return;
+      latest = progress.attempts;
+      nextOffset = progress.nextOffset;
+      const { passed = 0, failed = 0 } = progress.totals;
+      if (!offset) {
+        elements['stats-content'].innerHTML = `
+          <div class="metrics"><div><span>Успешно</span><strong>${passed}</strong></div><div><span>С ошибками</span><strong>${failed}</strong></div><div><span>Доля успеха</span><strong>${percent(passed, failed)}</strong></div></div>
+          <section class="stats-box"><h2>По правилам</h2>${progress.summary.length ? `<ul class="summary">${progress.summary.map((row) => `<li><a href="${ruleLink(row.rule)}" target="_blank" rel="noopener noreferrer">${ruleCaption(row.rule)}</a><span>${row.passed} верно · ${row.failed} с ошибкой</span><strong>${percent(row.passed, row.failed)}</strong></li>`).join('')}</ul>` : '<p>Результаты появятся после первой оценённой ситуации.</p>'}</section>
+          <section class="stats-box"><h2>История попыток</h2><div id="history"></div><button id="more-results" class="button button-dark" data-action="more" hidden>Показать ещё</button></section>`;
+      }
+      const history = progress.history.map((row) => {
+        const scenario = getScenario(row.scenarioId);
+        if (!scenario) return '';
+        return `<article class="history-row"><details><summary><strong>${scenario.title}</strong><span class="state ${row.outcome}">${outcomes[row.outcome]}</span><small>${row.format === 'decision' ? 'Разбор решения' : modeLabels[row.mode]} · ${date.format(new Date(row.completedAt))}</small></summary>
+          ${row.rules.length ? `<ul class="rule-results">${resultsMarkup(row.rules)}</ul>` : '<p>Попытка без оценки.</p>'}</details>
+          ${row.outcome === 'failed' ? `<button class="button button-dark" data-action="practice" data-scenario="${row.scenarioId}" data-seed="${row.seed}">Отработать</button>` : ''}</article>`;
+      }).join('');
+      find('history').insertAdjacentHTML('beforeend', history || (!offset ? '<p>Завершённые попытки появятся здесь.</p>' : ''));
+      find('more-results').hidden = nextOffset === null;
+    } catch (error) {
+      if (tag !== statsVersion || screen !== 'stats') return;
+      if (!offset) elements['stats-content'].textContent = 'Не удалось получить статистику.';
+      handleError(error);
+    }
+  }
+
+  function updateTask() {
+    elements['task-type'].textContent = episode ? episode.scenario.category : 'Свободная езда';
+    elements['task-title'].textContent = episode?.scenario.title ?? 'Выберите направление';
+    elements['task-objective'].textContent = episode ? objective(episode) : 'Дорожные ситуации появятся по ходу поездки.';
+  }
+
+  async function createEpisode(scenarioId, origin, variantSeed) {
+    const current = drive;
+    const { id } = await request('attempts', 'POST', { driveId: current.id, scenarioId, origin, seed: variantSeed });
+    if (drive !== current) return null;
+    return makeEpisode({ id, scenarioId, origin, seed: variantSeed });
+  }
+
+  async function start(mode, scenarioId, variantSeed = seed()) {
+    const selected = getScenario(scenarioId);
+    if (selected?.format === 'decision') return startDecision(selected, variantSeed);
+    if (busy || !world || authorizationLost) {
+      if (!world) notify('Для поездки нужен браузер с поддержкой WebGL.', true);
+      return;
+    }
+    busy = true;
+    const previousDrive = drive;
+    try {
+      await flush();
+      const progress = await request('progress');
+      const newDrive = await request('drives', 'POST', { mode });
+      latest = progress.attempts;
+      drive = newDrive;
+      if (mode === 'scenario_practice') {
+        const origin = trainingOrigin(scenarioId);
+        episode = await createEpisode(scenarioId, origin, variantSeed);
+        practice = { scenarioId, seed: variantSeed };
+        car = startCar(origin, selected.startDistance ?? 33, selected.startSide, scenarioId !== 'running-lights');
+        world.setPracticeLayout(selected.layout ? { type: selected.layout, origin } : null);
+      } else {
+        episode = null;
+        practice = null;
+        car = startCar(START, 30);
+        world.setPracticeLayout(null);
+      }
+      rideResults = [];
+      recent = [];
+      resultView = null;
+      cooldown = 0;
+      neutralDistance = 99;
+      elements['drive-mode'].textContent = modeLabels[mode];
+      carView = 'chase';
+      updateTask();
+      toast('');
+      closeDialog();
+      show('driving');
+      elements.world.focus();
+    } catch (error) {
+      drive = previousDrive;
+      handleError(error);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function nextEpisode() {
+    if (assigning || episode || drive?.mode !== 'free_drive' || cooldown > 0 || neutralDistance < 20) return;
+    const anchors = nearAnchors(car);
+    if (!Object.keys(anchors).length) return;
+    const candidates = drivingScenarios.filter((scenario) => {
+      const anchor = anchors[scenario.location];
+      return !scenario.practiceOnly && anchor && (scenario.id !== 'lane' || measure(anchor, car).side < 3.5);
+    }).map(({ id }) => id);
+    if (!candidates.length) return;
+    const id = chooseScenario(candidates, latest, recent);
+    const origin = anchors[getScenario(id).location];
+    assigning = true;
+    try {
+      const next = await createEpisode(id, origin, seed());
+      if (next) {
+        episode = next;
+        updateTask();
+      }
+    } catch (error) {
+      cooldown = 3;
+      handleError(error);
+    } finally {
+      assigning = false;
+    }
+  }
+
+  function finish(result, leaving = false) {
+    if (!episode) return;
+    const completed = episode;
+    episode = null;
+    queue.data.set(completed.id, result);
+    queue.save();
+    flush();
+    const { outcome, violations, shown } = result;
+    const { id, title } = completed.scenario;
+    const rules = describeResult(completed.scenario, outcome, violations, completed.variant);
+    if (shown && outcome !== 'invalid') {
+      recent = [...recent, id].slice(-3);
+      if (outcome === 'passed' || outcome === 'failed') latest[id] = outcome;
+      else latest[id] ??= 'seen';
+    }
+    if (shown) rideResults.push({ title, outcome, rules });
+    if (leaving) return;
+    if (drive.mode === 'scenario_practice') {
+      openDialog('result', `<p class="state ${outcome}">${outcomes[outcome]}</p><h2>${title}</h2>${rules.length ? `<ul class="rule-results">${resultsMarkup(rules)}</ul>` : '<p>В этом эпизоде оценка не выставлена. Попробуйте пройти его ещё раз.</p>'}<div class="dialog-actions">${primary('repeat', 'Повторить')}${secondary('variation', 'Другой вариант')}${secondary('catalog', 'К ситуациям')}</div>`);
+    } else {
+      resultView = { title, outcome, rules };
+      cooldown = 3;
+      neutralDistance = 0;
+      toast(outcome === 'aborted' ? '' : `${outcomes[outcome]} · ${title}`);
+      updateTask();
+    }
+  }
+
+  function pause() {
+    if (!drive || dialog) return;
+    openDialog('pause', `<h2>Пауза</h2>${resultView && drive.mode === 'free_drive' ? `<p>Последний эпизод · ${resultView.title} · ${outcomes[resultView.outcome]}</p>` : ''}
+      <div class="dialog-actions">${primary('resume', 'Продолжить')}${resultView?.rules.length ? secondary('review', 'Разбор эпизода') : ''}${secondary('controls', 'Управление')}${secondary('end', 'Завершить')}</div>`);
+  }
+
+  function review() {
+    if (!resultView?.rules.length) return;
+    openDialog('review', `<h2>${resultView.title}</h2><ul class="rule-results">${resultsMarkup(resultView.rules)}</ul><div class="dialog-actions">${primary('resume', 'К поездке')}</div>`);
+  }
+
+  function controls() {
+    openDialog('controls', `<h2>Управление</h2><dl class="controls-list"><dt>Газ</dt><dd><kbd>W</kbd> <kbd>↑</kbd></dd><dt>Руль</dt><dd><kbd>A</kbd> <kbd>D</kbd> <kbd>←</kbd> <kbd>→</kbd></dd><dt>Тормоз</dt><dd><kbd>Пробел</kbd></dd><dt>Тормоз / задний ход</dt><dd><kbd>S</kbd> <kbd>↓</kbd></dd><dt>Поворотники</dt><dd><kbd>Q</kbd> <kbd>E</kbd></dd><dt>Аварийная сигнализация</dt><dd><kbd>H</kbd></dd><dt>Ближний свет</dt><dd><kbd>L</kbd></dd><dt>Камера</dt><dd><kbd>C</kbd></dd><dt>Посмотреть в стороны</dt><dd><kbd>Z</kbd> <kbd>X</kbd></dd></dl><div class="dialog-actions">${primary('resume', 'К поездке')}</div>`);
+  }
+
+  function endRide() {
+    if (episode) finish(episodeResult(episode, 'aborted'), true);
+    if (drive?.mode === 'free_drive') {
+      const records = rideResults.map(({ title, outcome, rules }) => `<details><summary>${title}<span class="state ${outcome}">${outcomes[outcome]}</span></summary>${rules.length ? `<ul class="rule-results">${resultsMarkup(rules)}</ul>` : '<p>Попытка без оценки.</p>'}</details>`).join('');
+      openDialog('report', `<h2>Итоги поездки</h2>${records || '<p>Вы ещё не встретили оцениваемые ситуации в этой поездке.</p>'}<div class="dialog-actions">${primary('stats', 'Моя статистика')}${secondary('menu', 'В меню')}</div>`);
+    } else leave('catalog');
+  }
+
+  function leave(view) {
+    if (episode) finish(episodeResult(episode, 'aborted'), true);
+    drive = null;
+    car = null;
+    world?.setPracticeLayout(null);
+    decisionAttempt = null;
+    resultView = null;
+    closeDialog();
+    show(view);
+  }
+
+  function interact(event) {
+    const target = event.target.closest('[data-action]');
+    if (!target) return;
+    const action = target.dataset.action;
+    if (['menu', 'catalog', 'stats'].includes(action)) leave(action);
+    else if (action === 'free') start('free_drive');
+    else if (action === 'practice') start('scenario_practice', target.dataset.scenario, target.dataset.seed ? Number(target.dataset.seed) : undefined);
+    else if (action === 'answer') answerDecision(Number(target.dataset.answer));
+    else if (action === 'repeat-decision' && decisionAttempt) startDecision(decisionAttempt.scenario, (decisionAttempt.seed + 1) >>> 0);
+    else if (action === 'camera') {
+      carView = carView === 'chase' ? 'driver' : 'chase';
+      if (event.detail) elements.world.focus();
+    }
+    else if (car && ['left', 'right', 'hazards', 'headlights'].includes(action)) {
+      toggleLights(car, action);
+      if (event.detail) elements.world.focus();
+    }
+    else if (action === 'pause') pause();
+    else if (action === 'controls') controls();
+    else if (action === 'review') review();
+    else if (action === 'resume') closeDialog();
+    else if (action === 'end') endRide();
+    else if (action === 'more' && nextOffset !== null) showStats(nextOffset);
+    else if (action === 'login') location.assign(account.login);
+    else if (action === 'repeat' && practice) start('scenario_practice', practice.scenarioId, practice.seed);
+    else if (action === 'variation' && practice) start('scenario_practice', practice.scenarioId, (practice.seed + 1) >>> 0);
+  }
+
+  function runFrame(now) {
+    const dt = Math.min((now - lastFrame) / 1000, 0.044);
+    lastFrame = now;
+    const moving = car && drive && !dialog && !authorizationLost;
+    if (moving) {
+      const braking = input.has('Space');
+      const keys = {
+        gas: input.has('KeyW') || input.has('ArrowUp'), reverse: input.has('KeyS') || input.has('ArrowDown'),
+        left: input.has('KeyA') || input.has('ArrowLeft'), right: input.has('KeyD') || input.has('ArrowRight'), brake: braking,
+        speedLimit: episode?.shown && episode.scenario.id === 'breakdown-hazard' ? 5 : 25,
+        layout: episode?.scenario.layout ? { type: episode.scenario.layout, origin: episode.origin } : null,
+      };
+      advanceCar(car, keys, dt, world?.vehicles());
+      cooldown = Math.max(0, cooldown - dt);
+      neutralDistance += Math.abs(car.speed) * dt;
+      if (episode) {
+        const result = tickEpisode(episode, car, dt);
+        if (result) finish(result);
+      }
+      if (!episode && car.speed > 0.8) nextEpisode();
+    }
+    if (car && now - hudTime > 67) {
+      elements.speed.value = String(Math.round(Math.abs(car.speed) * 3.6));
+      const lights = signalLights(car, now / 1000);
+      elements['left-lamp'].classList.toggle('lit', lights.left);
+      elements['right-lamp'].classList.toggle('lit', lights.right);
+      elements['left-lamp'].setAttribute('aria-pressed', String(car.indicator === 'left'));
+      elements['right-lamp'].setAttribute('aria-pressed', String(car.indicator === 'right'));
+      elements.hazard.setAttribute('aria-pressed', String(car.hazards));
+      elements.hazard.classList.toggle('lit', car.hazards && lights.left);
+      elements.headlights.setAttribute('aria-pressed', String(car.lowBeam));
+      elements['surface-status'].hidden = car.surface === 'road';
+      elements['surface-status'].textContent = car.surface === 'sidewalk' ? 'Тротуар' : 'Вне проезжей части';
+      drawMap(map, car, episode);
+      hudTime = now;
+    }
+    const view = input.has('KeyZ') ? 'left' : input.has('KeyX') ? 'right' : carView;
+    if (world && (car || !reduceMotion || now - hudTime > 800)) {
+      world.draw(car, episode, view, now / 1000, input.has('Space') || input.has('KeyS') || input.has('ArrowDown'), moving || !car ? dt : 0);
+      if (!car && reduceMotion) hudTime = now;
+    }
+    requestAnimationFrame(runFrame);
+  }
+
+  const driveKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space', 'KeyQ', 'KeyE', 'KeyH', 'KeyL', 'KeyZ', 'KeyX', 'KeyC']);
+  window.addEventListener('keydown', (event) => {
+    if (screen !== 'driving') return;
+    if (event.code === 'Escape') {
+      if (dialog === 'pause' || dialog === 'controls' || dialog === 'review') closeDialog();
+      else if (!dialog) pause();
+      return;
+    }
+    if (dialog) {
+      if (event.key === 'Tab') {
+        const focusable = [...elements.dialog.querySelectorAll('button, a[href], summary')];
+        const first = focusable.at(0);
+        const last = focusable.at(-1);
+        if (event.shiftKey && (document.activeElement === first || document.activeElement === elements.dialog)) {
+          event.preventDefault();
+          last?.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first?.focus();
+        }
+      }
+      return;
+    }
+    if (!driveKeys.has(event.code)) return;
+    if (event.code === 'Space' && event.target.closest('button')) return;
+    event.preventDefault();
+    input.add(event.code);
+    if (event.repeat) return;
+    if (event.code === 'KeyC') carView = carView === 'chase' ? 'driver' : 'chase';
+    if (event.code === 'KeyQ') toggleLights(car, 'left');
+    if (event.code === 'KeyE') toggleLights(car, 'right');
+    if (event.code === 'KeyH') toggleLights(car, 'hazards');
+    if (event.code === 'KeyL') toggleLights(car, 'headlights');
+  });
+  window.addEventListener('keyup', (event) => input.delete(event.code));
+  window.addEventListener('blur', () => { if (screen === 'driving' && !dialog) pause(); });
+  window.addEventListener('online', flush);
+  elements.categories.addEventListener('change', (event) => { chosenCategory = event.target.value; showCatalog(); });
+  elements['catalog-format'].addEventListener('change', showCatalog);
+  elements['rule-search'].addEventListener('input', showCatalog);
+  elements['mode-filter'].addEventListener('change', () => showStats());
+  elements['stats-format'].addEventListener('change', () => showStats());
+  elements.world.addEventListener('webglcontextlost', () => {
+    world = null;
+    if (episode) finish(episodeResult(episode, 'invalid'), true);
+    if (screen === 'driving') endRide();
+    notify('Соединение с 3D-графикой потеряно. Перезагрузите страницу.', true);
+  });
+  root.addEventListener('click', interact);
+  setInterval(flush, 8000);
+  setInterval(async () => {
+    if (screen !== 'driving' || authorizationLost) return;
+    try { await request('session'); } catch (error) {
+      if (error.status !== 401) pause();
+      handleError(error);
+    }
+  }, 60_000);
+  show('menu');
+  try { latest = (await request('progress')).attempts; } catch (error) { handleError(error); }
+  flush();
+  requestAnimationFrame(runFrame);
+}

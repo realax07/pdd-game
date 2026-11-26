@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Браузерный 3D-тренажёр правил дорожного движения">
+    <title>Тренажёр ПДД</title>
+    <link rel="stylesheet" href="./shell.css">
+    <script type="module" src="./bootstrap.js"></script>
+  </head>
+  <body>
+    <main id="gate" class="gate">
+      <div class="gate-card">
+        <div class="brand"><span class="brand-mark" aria-hidden="true"></span> Тренажёр ПДД</div>
+        <p id="gate-message" role="status">Проверяем сессию автошколы…</p>
+        <a id="gate-login" class="button button-primary" href="/" hidden>Войти в автошколу</a>
+        <button id="gate-retry" class="button button-primary" type="button" hidden>Повторить</button>
+      </div>
+    </main>
+    <div id="app" hidden></div>
+  </body>
+</html>

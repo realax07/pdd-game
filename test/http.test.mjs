@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+async function listen(server) {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return server.address().port;
+}
+
+test('проверка автошколы, изоляция, повторная запись и отзыв токена', { timeout: 20_000 }, async (test) => {
+  const folder = await mkdtemp(join(tmpdir(), 'pdd-game-check-'));
+  test.after(() => rm(folder, { recursive: true, force: true }));
+  const users = new Map([['fixture-token-a', 10], ['fixture-token-b', 20]]);
+  let upstreamAvailable = true;
+  const school = createServer((req, res) => {
+    const id = users.get(req.headers['x-session-token']);
+    const status = !upstreamAvailable ? 503 : req.url === '/api/auth/me' && id ? 200 : 401;
+    res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(status === 200 ? { ok: true, user: { id } } : { ok: false }));
+  });
+  const schoolPort = await listen(school);
+  test.after(() => school.close());
+  const reserved = createServer();
+  const gamePort = await listen(reserved);
+  await new Promise((resolve) => reserved.close(resolve));
+  const appOrigin = 'https://school.example';
+  const process = spawn('node', ['server/main.mjs'], {
+    env: { ...globalThis.process.env, NODE_ENV: 'production', GAME_AUTH_MODE: 'auto-school', GAME_HOST: '127.0.0.1',
+      GAME_PORT: String(gamePort), GAME_BASE_PATH: '/game/', GAME_DB_PATH: join(folder, 'test.sqlite'), GAME_PUBLIC_ORIGIN: appOrigin,
+      AUTO_SCHOOL_API_BASE_URL: `http://127.0.0.1:${schoolPort}` },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  test.after(async () => {
+    if (process.exitCode === null) { process.kill(); await once(process, 'exit'); }
+  });
+  await Promise.race([
+    once(process.stdout, 'data'),
+    once(process, 'exit').then(([code]) => { throw new Error(`Сервер завершился: ${code}`); }),
+  ]);
+  const read = (path, { method = 'GET', token, data, cookie, origin = appOrigin } = {}) => fetch(`http://127.0.0.1:${gamePort}/game/${path}`, {
+    method, headers: { Origin: origin, ...(token ? { 'X-Session-Token': token } : {}), ...(cookie ? { Cookie: cookie } : {}),
+      ...(data ? { 'Content-Type': 'application/json' } : {}) }, body: data && JSON.stringify(data),
+  });
+
+  assert.equal((await read('')).status, 200);
+  assert.equal((await read('api/progress')).status, 401);
+  assert.equal((await read('assets/catalog.mjs')).status, 401);
+  assert.equal((await read('api/session', { method: 'POST' })).status, 401);
+  assert.equal((await read('api/session', { method: 'POST', token: 'fixture-token-a', origin: 'https://external.example' })).status, 403);
+  const signedIn = await read('api/session', { method: 'POST', token: 'fixture-token-a' });
+  assert.equal(signedIn.status, 200);
+  const cookieHeader = signedIn.headers.get('Set-Cookie');
+  assert.match(cookieHeader, /Path=\/game\/; HttpOnly; SameSite=Lax; Secure/);
+  const cookie = cookieHeader.split(';')[0];
+  assert.equal((await read('assets/catalog.mjs', { cookie })).status, 200);
+  assert.equal((await read('assets/district.mjs', { cookie })).status, 200);
+  assert.equal((await read('assets/traffic.mjs', { cookie })).status, 200);
+  assert.equal((await read('api/progress', { cookie })).status, 401);
+
+  const drive = await (await read('api/drives', { method: 'POST', token: 'fixture-token-a', data: { mode: 'scenario_practice' } })).json();
+  const params = { driveId: drive.id, scenarioId: 'speed', seed: 0, origin: { x: 0, z: -41, yaw: 0 } };
+  assert.equal((await read('api/attempts', { method: 'POST', token: 'fixture-token-b', data: params })).status, 404);
+  const attempt = await (await read('api/attempts', { method: 'POST', token: 'fixture-token-a', data: params })).json();
+  const path = `api/attempts/${attempt.id}`;
+  const record = { outcome: 'failed', shown: true, violations: ['decision'], evidence: { seconds: 8, speed: 49 } };
+  assert.equal((await read(path, { method: 'PUT', token: 'fixture-token-b', data: record })).status, 404);
+  const first = await read(path, { method: 'PUT', token: 'fixture-token-a', data: record });
+  assert.equal(first.status, 200);
+  assert.deepEqual(await first.json(), await (await read(path, { method: 'PUT', token: 'fixture-token-a', data: record })).json());
+  const changedRecord = { ...record, evidence: { seconds: 6, speed: 42 } };
+  assert.equal((await read(path, { method: 'PUT', token: 'fixture-token-a', data: changedRecord })).status, 409);
+  const progress = await (await read('api/progress', { token: 'fixture-token-a' })).json();
+  assert.deepEqual(progress.totals, { failed: 1 });
+  assert.deepEqual(progress.attempts, { speed: 'failed' });
+  assert.equal(progress.summary[0].failed, 1);
+  assert.deepEqual((await (await read('api/progress?mode=free_drive', { token: 'fixture-token-a' })).json()).history, []);
+  assert.deepEqual((await (await read('api/progress', { token: 'fixture-token-b', cookie })).json()).history, []);
+
+  const decision = await (await read('api/attempts', { method: 'POST', token: 'fixture-token-a', data: { ...params, scenarioId: 'blue-siren' } })).json();
+  const decisionPath = `api/attempts/${decision.id}`;
+  assert.equal((await read(decisionPath, { method: 'PUT', token: 'fixture-token-b', data: { answer: 1 } })).status, 404);
+  assert.equal((await read(decisionPath, { method: 'PUT', token: 'fixture-token-a', data: record })).status, 400);
+  assert.equal((await read(path, { method: 'PUT', token: 'fixture-token-a', data: { answer: 1 } })).status, 400);
+  const answer = await read(decisionPath, { method: 'PUT', token: 'fixture-token-a', data: { answer: 0, outcome: 'passed' } });
+  assert.equal(answer.status, 200);
+  const answered = await answer.json();
+  assert.equal(answered.outcome, 'failed');
+  assert.equal(answered.correctAnswer, 1);
+  assert.deepEqual(await (await read(decisionPath, { method: 'PUT', token: 'fixture-token-a', data: { answer: 0 } })).json(), answered);
+  assert.equal((await read(decisionPath, { method: 'PUT', token: 'fixture-token-a', data: { answer: 1 } })).status, 409);
+  const decisions = await (await read('api/progress?format=decision', { token: 'fixture-token-a' })).json();
+  assert.deepEqual(decisions.totals, { failed: 1 });
+  assert.equal(decisions.history[0].scenarioId, 'blue-siren');
+  assert.deepEqual((await (await read('api/progress?format=driving', { token: 'fixture-token-a' })).json()).history.map((row) => row.scenarioId), ['speed']);
+
+  upstreamAvailable = false;
+  assert.equal((await read('api/progress', { token: 'fixture-token-a' })).status, 503);
+  upstreamAvailable = true;
+  users.delete('fixture-token-a');
+  assert.equal((await read('api/progress', { token: 'fixture-token-a' })).status, 401);
+  assert.equal((await read('assets/catalog.mjs', { cookie })).status, 401);
+});
