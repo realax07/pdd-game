@@ -73,43 +73,60 @@ function referenceMotion(state) {
 
 export const roadGrip = (surface, wet) => surface === 'road' ? wet ? 0.64 : 1 : surface === 'sidewalk' ? 0.67 : 0.47;
 
+function wheelSurfaces(car, vehicle) {
+  const halfTrack = (vehicle.track ?? defaultVehicle.track) / 2;
+  const halfWheelbase = vehicle.wheelbase / 2;
+  return [
+    surfaceAt(project(car, halfTrack, halfWheelbase)), surfaceAt(project(car, -halfTrack, halfWheelbase)),
+    surfaceAt(project(car, halfTrack, -halfWheelbase)), surfaceAt(project(car, -halfTrack, -halfWheelbase)),
+  ];
+}
+
 export function advanceCar(car, input, dt, nearby = [], move = referenceMotion) {
   if (dt <= 0) return car;
   const current = surfaceAt(car);
   const onRoad = current.type === 'road';
   const surfaceLimit = onRoad ? 25 : current.type === 'sidewalk' ? 8.5 : 5.8;
   const vehicle = car.vehicle ?? defaultVehicle;
+  const wheelGrips = wheelSurfaces(car, vehicle).map(({ type }) => roadGrip(type, input.wet));
   const initialSpeed = car.speed;
   const nextMotion = move({
     speed: car.speed, steer: car.steer, slip: car.slip ?? 0, dt, on_road: onRoad,
-    wheelbase: vehicle.wheelbase, steering: vehicle.steering, brakeFactor: vehicle.brake,
+    wheelbase: vehicle.wheelbase, track: vehicle.track ?? defaultVehicle.track, steering: vehicle.steering, brakeFactor: vehicle.brake,
     acceleration: vehicle.acceleration, pressure: car.brakePressure ?? 0,
-    grip: roadGrip(current.type, input.wet), limit: Math.min(surfaceLimit, input.speedLimit ?? 25),
+    rearLateralSpeed: car.rearLateralSpeed ?? 0, wheelGrips, grip: roadGrip(current.type, input.wet),
+    limit: Math.min(surfaceLimit, input.speedLimit ?? 25),
     gas: Boolean(input.gas), reverse: Boolean(input.reverse), brake: Boolean(input.brake),
     emergency: Boolean(input.emergency), handbrake: Boolean(input.handbrake), left: Boolean(input.left), right: Boolean(input.right),
   });
   const yaw = car.yaw + nextMotion.turn;
   const travel = nextMotion.travel ?? nextMotion.speed * dt;
-  const next = { ...project({ x: car.x, z: car.z, yaw: yaw - nextMotion.turn * 0.5 + nextMotion.slip }, 0, travel), yaw };
+  const halfTurn = nextMotion.turn * 0.5;
+  const lateral = nextMotion.sideTravel ?? vehicle.wheelbase * Math.sin(halfTurn);
+  const next = { ...project({ x: car.x, z: car.z, yaw: car.yaw + halfTurn }, -lateral, travel), yaw };
   Object.assign(car, { speed: nextMotion.speed, steer: nextMotion.steer, wheelAngle: nextMotion.wheelAngle, slip: nextMotion.slip,
+    rearLateralSpeed: nextMotion.rearLateralSpeed ?? 0, skidFront: nextMotion.skidFront, skidRear: nextMotion.skidRear,
     skidding: nextMotion.skidding, braking: nextMotion.braking, brakePressure: nextMotion.pressure,
     deceleration: nextMotion.deceleration ?? (Math.abs(initialSpeed) - Math.abs(nextMotion.speed)) / dt, emergency: input.emergency });
-  car.bump = Math.abs(travel) > 0.0001 ? carCollision(car, next, nearby) : null;
+  car.bump = Math.hypot(travel, lateral) > 0.0001 ? carCollision(car, next, nearby) : null;
   if (car.bump) {
     car.speed *= 0.35;
     car.slip = 0;
+    car.rearLateralSpeed = 0;
+    car.skidFront = car.skidRear = false;
     car.skidding = false;
   } else {
     Object.assign(car, next);
   }
-  const front = surfaceAt(project(car, 0, 1.25));
-  const rear = surfaceAt(project(car, 0, -1.25));
+  const [frontLeft, frontRight, rearLeft, rearRight] = wheelSurfaces(car, vehicle);
   const ground = surfaceAt(car);
   const response = 1 - Math.exp(-dt * 10);
-  car.y += ((front.y + rear.y + 2 * ground.y) / 4 - car.y) * response;
+  car.y += ((frontLeft.y + frontRight.y + rearLeft.y + rearRight.y) / 4 - car.y) * response;
   const compression = car.braking ? Math.max(0, car.deceleration) * 0.0057 : 0;
-  car.pitch += ((rear.y - front.y) * 0.26 + compression - car.pitch) * response;
-  car.roll = (car.roll ?? 0) + ((nextMotion.roll ?? 0) - (car.roll ?? 0)) * response;
+  const pitch = Math.atan2((rearLeft.y + rearRight.y - frontLeft.y - frontRight.y) / 2, vehicle.wheelbase);
+  const camber = Math.atan2((frontRight.y + rearRight.y - frontLeft.y - rearLeft.y) / 2, vehicle.track ?? defaultVehicle.track);
+  car.pitch += (pitch + compression - car.pitch) * response;
+  car.roll = (car.roll ?? 0) + (camber + (nextMotion.roll ?? 0) - (car.roll ?? 0)) * response;
   car.surface = ground.type;
   return car;
 }

@@ -85,6 +85,16 @@ test('игрок тормозит перед поперечным автобус
   assert.equal(car.z, origin.z);
 });
 
+test('по краю проезжей части каждое колесо получает сцепление своего покрытия', () => {
+  const origin = { x: 0, z: 43, yaw: 0 };
+  const car = startCar(origin, 0, 6.7);
+  advanceCar(car, {}, 0.02, [], (state) => {
+    assert.deepEqual(state.wheelGrips, [0.67, 1, 0.67, 1]);
+    return { speed: 0, steer: 0, turn: 0, slip: 0 };
+  });
+  assert.ok(car.roll < 0);
+});
+
 test('трафик ездит по замкнутым дорогам, тормозя перед машиной, без скачка на стыке', () => {
   for (const route of trafficRoutes) {
     for (const direction of [-1, 1]) {

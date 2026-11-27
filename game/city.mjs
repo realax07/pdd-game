@@ -4,7 +4,9 @@ import { advanceTraffic, createTraffic, mergeIntoTraffic, scriptedTraffic } from
 import { officerPhase } from './priority-driving.mjs';
 import { footprint, footprintsOverlap } from './vehicle-collision.mjs';
 import { sceneryTemplate, vehicleTemplate } from './scene-layout.mjs';
-import { defaultVehicle } from './vehicles.mjs';
+import { defaultVehicle, vehicles } from './vehicles.mjs';
+
+const tyreRadius = new Map(vehicles.map(({ model, tyreRadius }) => [model, tyreRadius]));
 import { controlledCrossingLine, unbarredRail, unbarredStop, zebraEdge } from './crossing-driving.mjs';
 
 async function startGodot(canvas) {
@@ -144,7 +146,8 @@ export async function createWorld(canvas) {
 
   function vehicleRow(pose, time, dt, template, id = pose.id) {
     const lamp = signalLights(pose, time);
-    const spin = ((wheels.get(id) ?? 0) + (pose.speed ?? 0) * dt / 0.34) % (2 * Math.PI);
+    const radius = pose.vehicle?.tyreRadius ?? tyreRadius.get(pose.model) ?? defaultVehicle.tyreRadius;
+    const spin = ((wheels.get(id) ?? 0) + (pose.speed ?? 0) * dt / radius) % (2 * Math.PI);
     wheels.set(id, spin);
     return [id, template, pose.x, (pose.y ?? surfaceAt(pose).y) + 0.02, pose.z, pose.yaw,
       pose.pitch ?? 0, pose.wheelAngle ?? (pose.steer ?? 0) * 0.45, Number(Boolean(pose.brake)), Number(lamp.left), Number(lamp.right),
@@ -223,7 +226,8 @@ export async function createWorld(canvas) {
       canvas.height = previousHeight = height;
     }
     bridge.snapshot = JSON.stringify({
-      car, vehicles, interior, pedestrian, markers: [...markers.values()], wet, skid: Boolean(player?.skidding), time,
+      car, vehicles, interior, pedestrian, markers: [...markers.values()], wet, time,
+      skidFront: Boolean(player?.skidFront), skidRear: Boolean(player?.skidRear),
       camera: [eye.x, eyeY, eye.z, target.x, targetY, target.z, menu ? 'menu' : view],
     });
   }

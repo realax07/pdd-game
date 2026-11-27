@@ -26,6 +26,9 @@ func _initialize() -> void:
 		push_error("На скорости угол передних колёс должен уменьшаться, кузов должен крениться в повороте")
 		quit(1)
 		return
+	if not _check_axles(base):
+		quit(1)
+		return
 	var corner := base.duplicate()
 	corner.right = true
 	corner.emergency = true
@@ -60,9 +63,8 @@ func _initialize() -> void:
 	var crossover := models.create("crossover", Color.WHITE)
 	var sedan_paint: StandardMaterial3D = sedan.get_meta("paint")
 	var hatch_paint: StandardMaterial3D = hatch.get_meta("paint")
-	var valid_models: bool = hatch.get_child(0).mesh.get_aabb().size.z < sedan.get_child(0).mesh.get_aabb().size.z \
-		and crossover.get_child(1).mesh.get_aabb().size.y > sedan.get_child(1).mesh.get_aabb().size.y \
-		and sedan_paint.albedo_color == Color.RED and hatch_paint.albedo_color == Color.BLUE
+	var valid_models: bool = _check_model(sedan, 2.72, 1.54) and _check_model(hatch, 2.50, 1.49) \
+		and _check_model(crossover, 2.84, 1.62) and sedan_paint.albedo_color == Color.RED and hatch_paint.albedo_color == Color.BLUE
 	sedan.free()
 	hatch.free()
 	crossover.free()
@@ -72,6 +74,38 @@ func _initialize() -> void:
 		return
 	print("Тормозной путь: рабочий %.2f м, экстренный %.2f м, экстренный на мокром %.2f м. Занос и восстановление: OK." % [stopped_normal, stopped_emergency, stopped_wet])
 	quit(0)
+
+func _check_axles(base: Dictionary) -> bool:
+	for speed in [4.0, -3.0]:
+		var state := base.duplicate()
+		state.merge({"speed": speed, "steer": 0.55, "left": true, "wheelbase": 2.72}, true)
+		var motion := Motion.step(state)
+		var axle_shift := 2.72 * sin(float(motion.turn) / 2.0)
+		if not (is_equal_approx(motion.sideTravel, axle_shift) \
+			and is_equal_approx(motion.sideTravel + axle_shift, motion.travel * tan(float(motion.wheelAngle))) \
+			and signf(motion.turn) == signf(speed)):
+			push_error("Передняя ось должна идти по углу руля, а задняя — катиться вдоль кузова вперёд и назад")
+			return false
+	var turn := base.duplicate()
+	turn.merge({"left": true, "steer": 0.34, "wheelGrips": [1.0, 1.0, 1.0, 1.0]}, true)
+	var dry := Motion.step(turn)
+	turn.wheelGrips = [0.47, 1.0, 1.0, 1.0]
+	var front_sidewalk := Motion.step(turn)
+	turn.wheelGrips = [1.0, 1.0, 0.47, 1.0]
+	var rear_sidewalk := Motion.step(turn)
+	if not (front_sidewalk.turn < dry.turn and rear_sidewalk.rearLateralSpeed < dry.rearLateralSpeed):
+		push_error("Падение сцепления одного переднего или заднего колеса должно менять поворот по-разному")
+		return false
+	return true
+
+func _check_model(car: Node3D, wheelbase: float, track: float) -> bool:
+	var front := car.get_node("FrontWheelLeft") as Node3D
+	var rear := car.get_node("WheelLeft") as Node3D
+	var opposite := car.get_node("FrontWheelRight") as Node3D
+	return is_equal_approx(front.position.z - rear.position.z, wheelbase) \
+		and is_equal_approx(front.position.x - opposite.position.x, track) \
+		and car.has_node("WheelRight") and car.has_node("Brake") and car.has_node("Headlight") \
+		and car.has_node("LeftSignalFront") and car.has_node("RightSignalRear")
 
 func _travel_to_stop(controls: Dictionary) -> float:
 	controls = controls.duplicate()

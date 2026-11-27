@@ -31,6 +31,7 @@ var _skid_meshes: Array[MeshInstance3D] = []
 var _skid_cursor := 0
 var _native_pose := Vector3(-1.8, 0.034, -120)
 var _native_yaw := 0.0
+var _native_spin := 0.0
 var _native_motion := {"speed": 0.0, "steer": 0.0, "slip": 0.0}
 
 func _ready() -> void:
@@ -42,7 +43,7 @@ func _ready() -> void:
 		asphalt.set_surface_override_material(0, _asphalt)
 	_models = ModelAsset.instantiate()
 	_scenery = SceneryAsset.instantiate()
-	_player = _new_car(_player_model, Color(_player_paint), true)
+	_player = _new_car(_player_model, Color(_player_paint))
 	_interior = _instantiate(_models, "Interior")
 	_pedestrian = _instantiate(_models, "Pedestrian")
 	_white_cane = _pedestrian.find_child("WhiteCane", true, false)
@@ -103,8 +104,8 @@ func _instantiate(source: Node3D, template: String) -> Node3D:
 	add_child(model)
 	return model
 
-func _new_car(model: String, color: Color, detailed: bool = false) -> Dictionary:
-	var instance := _car_models.create(model, color, detailed)
+func _new_car(model: String, color: Color) -> Dictionary:
+	var instance := _car_models.create(model, color)
 	add_child(instance)
 	return _part_cache(instance)
 
@@ -115,7 +116,7 @@ func _select_player(row: Array) -> void:
 		_player.node.queue_free()
 		_player_model = model
 		_player_paint = paint
-		_player = _new_car(model, Color(paint), true)
+		_player = _new_car(model, Color(paint))
 	elif paint != _player_paint:
 		_player_paint = paint
 		_player.node.get_meta("paint").albedo_color = Color(paint)
@@ -164,8 +165,11 @@ func _process(delta: float) -> void:
 	_show_pedestrian(state.pedestrian, state.time)
 	_show_markers(state.markers)
 	_camera_pose(state.camera, delta)
-	if state.skid and not state.interior:
-		_add_skids(player_node)
+	if (state.skidFront or state.skidRear) and not state.interior:
+		var wheels: Array = _player.parts.get("FrontWheel", []) if state.skidFront else []
+		if state.skidRear:
+			wheels = wheels + _player.parts.get("Wheel", [])
+		_add_skids(player_node, wheels)
 	else:
 		_last_skid = Vector3.INF
 
@@ -178,8 +182,14 @@ func _vehicle_pose(record: Dictionary, row: Array) -> void:
 	_lamps(parts.get("LeftSignal", []), 2.5 if row[9] else 0.02)
 	_lamps(parts.get("RightSignal", []), 2.5 if row[10] else 0.02)
 	_lamps(parts.get("Headlight", []), 1.45 if row[11] else 0.0)
+	var wheelbase: float = node.get_meta("wheelbase", 0.0)
 	for entry in parts.get("FrontWheel", []):
-		entry[1].rotation = Vector3(row[12], row[7], 0.0)
+		var wheel: Node3D = entry[1]
+		var angle: float = row[7]
+		if wheelbase > 0.0:
+			var slope := tan(angle)
+			angle = atan2(slope, 1.0 - wheel.position.x * slope / wheelbase)
+		wheel.rotation = Vector3(row[12], angle, 0.0)
 	for entry in parts.get("Wheel", []):
 		entry[1].rotation.x = row[12]
 
@@ -303,13 +313,14 @@ func _create_skid_pool() -> void:
 		add_child(mark)
 		_skid_meshes.append(mark)
 
-func _add_skids(node: Node3D) -> void:
+func _add_skids(node: Node3D, wheels: Array) -> void:
 	if node.position.y > 0.073 or node.position.distance_to(_last_skid) < 0.56:
 		return
 	_last_skid = node.position
-	for side in [-0.83, 0.83]:
+	for entry in wheels:
+		var wheel: Node3D = entry[1]
 		var mark := _skid_meshes[_skid_cursor]
-		var at := node.to_global(Vector3(side, 0, -1.34))
+		var at := node.to_global(Vector3(wheel.position.x, 0, wheel.position.z))
 		mark.position = Vector3(at.x, 0.022, at.z)
 		mark.rotation.y = node.rotation.y
 		mark.show()
@@ -324,12 +335,16 @@ func _native_frame(delta: float) -> void:
 			"brake": Input.is_physical_key_pressed(KEY_SPACE), "emergency": Input.is_physical_key_pressed(KEY_B),
 			"handbrake": Input.is_physical_key_pressed(KEY_V)})
 		_native_motion = Motion.step(controls)
+		var heading: float = _native_yaw + _native_motion.turn * 0.5
+		var forward := Vector3(sin(heading), 0, cos(heading))
+		var lateral := Vector3(cos(heading), 0, -sin(heading))
+		_native_pose += forward * _native_motion.travel + lateral * _native_motion.sideTravel
 		_native_yaw += _native_motion.turn
-		var heading: float = _native_yaw + _native_motion.slip
-		_native_pose += Vector3(sin(heading), 0, cos(heading)) * _native_motion.speed * delta
+		_native_spin = fposmod(_native_spin + _native_motion.travel / 0.34, TAU)
 	var offset := Vector3(sin(_native_yaw), 0, cos(_native_yaw))
 	var eye := _native_pose - offset * 8.5 + Vector3.UP * 4.77
 	var target := _native_pose + offset * 11.0 + Vector3.UP
 	_vehicle_pose(_player, ["player", "Player", _native_pose.x, _native_pose.y, _native_pose.z,
-		_native_yaw, 0.0, _native_motion.steer, int(_native_motion.get("braking", false)), 0, 0, 1, 0.0])
+		_native_yaw, 0.0, _native_motion.steer, int(_native_motion.get("braking", false)), 0, 0, 1, _native_spin,
+		_player_paint, _native_motion.get("roll", 0.0)])
 	_camera_pose([eye.x, eye.y, eye.z, target.x, target.y, target.z, "native"], delta)
