@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { gzipSync } from 'node:zlib';
 
 async function listen(server) {
   server.listen(0, '127.0.0.1');
@@ -16,6 +17,9 @@ async function listen(server) {
 test('проверка автошколы, изоляция, повторная запись и отзыв токена', { timeout: 20_000 }, async (test) => {
   const folder = await mkdtemp(join(tmpdir(), 'pdd-game-check-'));
   test.after(() => rm(folder, { recursive: true, force: true }));
+  const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
+  await writeFile(join(folder, 'pdd.wasm'), wasm);
+  await writeFile(join(folder, 'pdd.wasm.gz'), gzipSync(wasm));
   const users = new Map([['fixture-token-a', 10], ['fixture-token-b', 20]]);
   let upstreamAvailable = true;
   const school = createServer((req, res) => {
@@ -32,7 +36,7 @@ test('проверка автошколы, изоляция, повторная 
   const process = spawn('node', ['server/main.mjs'], {
     env: { ...globalThis.process.env, NODE_ENV: 'production', GAME_AUTH_MODE: 'auto-school', GAME_HOST: '127.0.0.1',
       GAME_PORT: String(gamePort), GAME_BASE_PATH: '/game/', GAME_DB_PATH: join(folder, 'test.sqlite'), GAME_PUBLIC_ORIGIN: appOrigin,
-      AUTO_SCHOOL_API_BASE_URL: `http://127.0.0.1:${schoolPort}` },
+      AUTO_SCHOOL_API_BASE_URL: `http://127.0.0.1:${schoolPort}`, GAME_GODOT_BUILD: folder },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   test.after(async () => {
@@ -51,6 +55,7 @@ test('проверка автошколы, изоляция, повторная 
   assert.equal((await read('api/progress')).status, 401);
   assert.equal((await read('assets/catalog.mjs')).status, 401);
   assert.equal((await read('assets/road-polygons.mjs')).status, 401);
+  assert.equal((await read('assets/godot/pdd.wasm')).status, 401);
   assert.equal((await read('api/session', { method: 'POST' })).status, 401);
   assert.equal((await read('api/session', { method: 'POST', token: 'fixture-token-a', origin: 'https://external.example' })).status, 403);
   const signedIn = await read('api/session', { method: 'POST', token: 'fixture-token-a' });
@@ -61,6 +66,10 @@ test('проверка автошколы, изоляция, повторная 
   assert.equal((await read('assets/catalog.mjs', { cookie })).status, 200);
   assert.equal((await read('assets/district.mjs', { cookie })).status, 200);
   assert.equal((await read('assets/traffic.mjs', { cookie })).status, 200);
+  const engine = await read('assets/godot/pdd.wasm', { cookie });
+  assert.equal(engine.headers.get('Content-Type'), 'application/wasm');
+  assert.equal(engine.headers.get('Content-Encoding'), 'gzip');
+  assert.deepEqual(Buffer.from(await engine.arrayBuffer()), wasm);
   const road = await read('assets/road-polygons.mjs', { cookie });
   assert.equal(road.status, 200);
   assert.equal(JSON.parse((await road.text()).slice('export default '.length, -1)).asphalt.length, 1);

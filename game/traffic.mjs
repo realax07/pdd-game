@@ -130,8 +130,9 @@ export function scriptedTraffic(episode) {
   if (!actor || !['car', 'bus'].includes(actor.kind)) return null;
   const speed = episode.actorBraking ? 0 : actor.speed
     ?? ((episode.actorSeconds ?? episode.seconds) > 0.45 ? episode.variant.otherSpeed * (episode.scenario.id === 'lane' ? 1.25 : 1) : 0);
-  const readyToMerge = actor.side < -28 || (episode.scenario.id === 'arrow-right' && actor.side > 28)
-    || (actor.along < -29 && episode.scenario.id === 'left') || actor.along > 30;
+  const id = episode.scenario.id;
+  const readyToMerge = id !== 'following-gap' && (actor.side < -28 || (id === 'arrow-right' && actor.side > 28)
+    || (actor.along < -29 && id === 'left') || actor.along > 30);
   return {
     id: actor.id, x: actor.x, z: actor.z, yaw: actor.yaw,
     speed, brake: episode.actorBraking, readyToMerge, model: actor.kind === 'bus' ? 'bus' : 'crossover', color: 0xb67955,

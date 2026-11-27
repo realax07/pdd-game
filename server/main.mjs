@@ -1,7 +1,9 @@
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pipeline } from 'node:stream/promises';
 import { MODES, getScenario } from '../game/catalog.mjs';
 import { districtBounds } from '../game/district.mjs';
 import { buildRoadPolygons } from './road-geometry.mjs';
@@ -35,10 +37,13 @@ process.umask(0o077);
 const store = openStore(resolve(root, env.GAME_DB_PATH ?? `.game-data/${local ? 'local' : 'production'}.sqlite`));
 const mime = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
 const assets = new Map([
-  ...['app', 'catalog', 'advanced-driving', 'priority-driving', 'decisions', 'rule-sources', 'markings', 'city', 'district', 'simulation', 'traffic', 'vehicle-collision', 'road-markings'].map((name) => [`assets/${name}.mjs`, [`game/${name}.mjs`, 'js']]),
+  ...['app', 'catalog', 'advanced-driving', 'priority-driving', 'decisions', 'rule-sources', 'markings', 'city', 'district', 'simulation', 'traffic', 'vehicle-collision', 'road-markings', 'scene-layout', 'driving-coach', 'safety-rules'].map((name) => [`assets/${name}.mjs`, [`game/${name}.mjs`, 'js']]),
   ['assets/style.css', ['game/style.css', 'css']],
-  ['assets/three/three.module.js', ['node_modules/three/build/three.module.js', 'js']],
-  ['assets/three/three.core.js', ['node_modules/three/build/three.core.js', 'js']],
+]);
+const godotDir = resolve(root, env.GAME_GODOT_BUILD ?? '.game-data/godot');
+const godotAssets = new Map([
+  ['export.json', 'application/json'], ['pdd.js', 'text/javascript'], ['pdd.wasm', 'application/wasm'],
+  ['pdd.pck', 'application/octet-stream'], ['pdd.audio.worklet.js', 'text/javascript'], ['pdd.audio.position.worklet.js', 'text/javascript'],
 ]);
 let roadPolygonsModule;
 
@@ -54,7 +59,7 @@ function headers(response, type) {
   response.setHeader('Cache-Control', 'private, no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Referrer-Policy', 'no-referrer');
-  response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+  response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
 }
 
 function json(response, status, data) {
@@ -66,6 +71,29 @@ async function file(response, path, kind) {
   const content = await readFile(resolve(root, path));
   headers(response, mime[kind]);
   response.writeHead(200).end(content);
+}
+
+async function godotFile(request, response, name) {
+  const compressible = name === 'pdd.wasm' || name === 'pdd.pck';
+  const acceptsGzip = compressible && /(?:^|,)\s*gzip\s*(?:;\s*q=(?:1(?:\.0+)?|0\.\d*[1-9]\d*))?\s*(?:,|$)/i.test(request.headers['accept-encoding'] ?? '');
+  let path = resolve(godotDir, name);
+  const encoded = acceptsGzip && await stat(`${path}.gz`).catch(() => null);
+  const entry = encoded || await stat(path).catch((error) => {
+    if (error.code === 'ENOENT') throw new HttpError(503, 'Веб-сборка Godot не готова.');
+    throw error;
+  });
+  headers(response, godotAssets.get(name));
+  response.setHeader('Content-Type', godotAssets.get(name));
+  if (compressible) response.setHeader('Vary', 'Accept-Encoding');
+  if (encoded) {
+    path += '.gz';
+    response.setHeader('Content-Encoding', 'gzip');
+  }
+  response.setHeader('Content-Length', entry.size);
+  response.writeHead(200);
+  await pipeline(createReadStream(path), response).catch((error) => {
+    if (!response.destroyed) response.destroy(error);
+  });
 }
 
 async function body(request) {
@@ -192,6 +220,11 @@ const server = createServer(async (request, response) => {
       roadPolygonsModule ??= `export default ${JSON.stringify(buildRoadPolygons())};`;
       headers(response, 'text/javascript');
       return response.writeHead(200).end(roadPolygonsModule);
+    }
+    const godotName = path.startsWith('assets/godot/') ? path.slice('assets/godot/'.length) : null;
+    if (method === 'GET' && godotAssets.has(godotName)) {
+      await authenticate(request, response);
+      return await godotFile(request, response, godotName);
     }
     if (method === 'GET' && assets.has(path)) {
       await authenticate(request, response);

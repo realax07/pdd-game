@@ -204,11 +204,12 @@ function indexRoadEdge(edge, lowX, highX, lowZ, highZ) {
     }
   }
 }
-for (const { spans, half } of streets) {
+for (const street of streets) {
+  const { spans, half } = street;
   for (const span of spans) {
     const { from, to } = span;
     const reach = half + vergeSearch;
-    indexRoadEdge({ span, half }, Math.min(from.x, to.x) - reach, Math.max(from.x, to.x) + reach,
+    indexRoadEdge({ span, half, street }, Math.min(from.x, to.x) - reach, Math.max(from.x, to.x) + reach,
       Math.min(from.z, to.z) - reach, Math.max(from.z, to.z) + reach);
   }
 }
@@ -221,14 +222,31 @@ export const roadHeight = 0.014;
 export const sidewalkHeight = 0.144;
 export const sidewalkWidth = 2.65;
 
+const roadEdgesAt = ({ x, z }) => roadCells.get(`${Math.floor(x / cellSize)},${Math.floor(z / cellSize)}`) ?? [];
+
 export function roadDistance(p) {
   let edge = Infinity;
-  const candidates = roadCells.get(`${Math.floor(p.x / cellSize)},${Math.floor(p.z / cellSize)}`) ?? [];
-  for (const { span, half, junction } of candidates) {
+  for (const { span, half, junction } of roadEdgesAt(p)) {
     const distance = span ? Math.sqrt(distanceToSpan(p, span).distance2) - half : lengthBetween(junction, p) - junction.radius;
     edge = Math.min(edge, distance);
   }
   return Math.max(edge, roundaboutLayout.inner - lengthBetween(p, roundaboutOrigin));
+}
+
+export function markedStreetAt(p) {
+  let match = null;
+  for (const { span, street, half } of roadEdgesAt(p)) {
+    if (!street?.center) continue;
+    const alignment = Math.cos(p.yaw - span.yaw);
+    if (Math.abs(alignment) < 0.85) continue;
+    const { t, distance2 } = distanceToSpan(p, span);
+    if (distance2 > half ** 2 || distance2 >= (match?.distance2 ?? Infinity)) continue;
+    const direction = Math.sign(alignment);
+    const onCenter = mix(span.from, span.to, t);
+    const side = direction * (Math.sin(span.yaw) * (p.z - onCenter.z) - Math.cos(span.yaw) * (p.x - onCenter.x));
+    match = { street, direction, side, along: span.start + t * span.span, distance2 };
+  }
+  return match;
 }
 
 export function surfaceAt(p) {

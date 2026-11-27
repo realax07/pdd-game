@@ -1,0 +1,18 @@
+config_version=5
+
+[application]
+config/name="Тренажёр ПДД"
+run/main_scene="res://city.tscn"
+config/features=PackedStringArray("4.6", "GL Compatibility")
+boot_splash/show_image=false
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/default_filters/use_nearest_mipmap_filter=false
+textures/vram_compression/import_etc2_astc=true
+lights_and_shadows/directional_shadow/size=2048

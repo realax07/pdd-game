@@ -7,12 +7,16 @@
     "node": ">=24"
   },
   "scripts": {
+    "build:godot": "node scripts/build-godot.mjs",
     "dev": "node server/main.mjs --local-dev",
     "start": "node --env-file-if-exists=.env server/main.mjs",
     "test": "node --test"
   },
   "dependencies": {
-    "polygon-clipping": "0.15.7",
+    "polygon-clipping": "0.15.7"
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "1.2.1",
     "three": "0.180.0"
   }
 }

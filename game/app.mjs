@@ -2,6 +2,7 @@ import { chooseScenario, describeResult, drivingScenarios, getScenario, ruleCapt
 import { createWorld } from './city.mjs';
 import { perimeter } from './district.mjs';
 import roadPolygons from './road-polygons.mjs';
+import { createDrivingCoach } from './driving-coach.mjs';
 import {
   advanceCar, episodeResult, makeEpisode, measure, nearAnchors, objective, signalLights, START, startCar, tickEpisode, toggleLights, trainingOrigin,
 } from './simulation.mjs';
@@ -53,6 +54,7 @@ const layout = `
     <div class="drive-top"><div class="drive-mode" id="drive-mode"></div><button class="button button-dark" data-action="pause">Пауза <kbd>Esc</kbd></button></div>
     <div class="task" id="task"><div class="task-type" id="task-type"></div><h2 id="task-title"></h2><p id="task-objective"></p></div>
     <div id="toast" class="toast" role="status" hidden></div>
+    <div id="driving-warning" class="driving-warning" role="status" hidden><strong id="warning-text"></strong><span id="warning-rules"></span></div>
     <div class="bottom-hud">
       <div class="instruments"><button id="left-lamp" class="turn-lamp" data-action="left" aria-label="Левый поворотник" aria-keyshortcuts="Q" aria-pressed="false" title="Левый поворотник (Q)">◀</button><div class="speed"><output id="speed">0</output><span>км/ч</span></div><button id="right-lamp" class="turn-lamp" data-action="right" aria-label="Правый поворотник" aria-keyshortcuts="E" aria-pressed="false" title="Правый поворотник (E)">▶</button></div>
       <div class="drive-buttons"><button id="hazard" class="button button-dark hazard" data-action="hazards" aria-keyshortcuts="H" aria-pressed="false"><span aria-hidden="true">△</span> Аварийка <kbd>H</kbd></button><button id="headlights" class="button button-dark" data-action="headlights" aria-keyshortcuts="L" aria-pressed="true">Ближний свет <kbd>L</kbd></button><button class="button button-dark" data-action="camera">Камера <kbd>C</kbd></button><button class="button button-dark" data-action="controls">Управление</button></div>
@@ -208,6 +210,10 @@ export async function mount(root, account, token) {
   let neutralDistance = 0;
   let lastFrame = performance.now();
   let hudTime = 0;
+  let coach = createDrivingCoach();
+  let lastWarning;
+  let wet = false;
+  let engineProblem;
 
   elements['local-label'].hidden = !account.local;
   elements.school.hidden = account.local;
@@ -216,11 +222,12 @@ export async function mount(root, account, token) {
   }
 
   try {
-    world = createWorld(elements.world);
+    world = await createWorld(elements.world);
   } catch (error) {
     console.error('Не удалось создать трёхмерную сцену.', error);
     root.classList.add('no-webgl');
-    notify('3D-графика недоступна. Проверьте WebGL в настройках браузера.', true);
+    engineProblem = error.message.includes('npm run build:godot') && account.local ? error.message : 'Не удалось запустить Godot. Для поездки нужен включённый WebGL 2.';
+    notify(engineProblem, true);
   }
 
   function notify(message, keep = false) {
@@ -418,7 +425,7 @@ export async function mount(root, account, token) {
     const selected = getScenario(scenarioId);
     if (selected?.format === 'decision') return startDecision(selected, variantSeed);
     if (busy || !world || authorizationLost) {
-      if (!world) notify('Для поездки нужен браузер с поддержкой WebGL.', true);
+      if (!world) notify(engineProblem ?? 'Для поездки нужен браузер с поддержкой WebGL 2.', true);
       return;
     }
     busy = true;
@@ -434,13 +441,19 @@ export async function mount(root, account, token) {
         episode = await createEpisode(scenarioId, origin, variantSeed);
         practice = { scenarioId, seed: variantSeed };
         car = startCar(origin, selected.startDistance ?? 33, selected.startSide, scenarioId !== 'running-lights');
-        world.setPracticeScenario(scenarioId);
+        car.speed = episode.variant.startSpeed ?? 0;
+        wet = Boolean(episode.variant.wet);
+        world.setPracticeScenario(scenarioId, episode.variant);
       } else {
         episode = null;
         practice = null;
         car = startCar(START, 30);
+        wet = false;
         world.setPracticeScenario();
       }
+      coach = createDrivingCoach();
+      lastWarning = null;
+      elements['driving-warning'].hidden = true;
       rideResults = [];
       recent = [];
       resultView = null;
@@ -527,7 +540,7 @@ export async function mount(root, account, token) {
   }
 
   function controls() {
-    openDialog('controls', `<h2>Управление</h2><dl class="controls-list"><dt>Газ</dt><dd><kbd>W</kbd> <kbd>↑</kbd></dd><dt>Руль</dt><dd><kbd>A</kbd> <kbd>D</kbd> <kbd>←</kbd> <kbd>→</kbd></dd><dt>Тормоз</dt><dd><kbd>Пробел</kbd></dd><dt>Тормоз / задний ход</dt><dd><kbd>S</kbd> <kbd>↓</kbd></dd><dt>Поворотники</dt><dd><kbd>Q</kbd> <kbd>E</kbd></dd><dt>Аварийная сигнализация</dt><dd><kbd>H</kbd></dd><dt>Ближний свет</dt><dd><kbd>L</kbd></dd><dt>Камера</dt><dd><kbd>C</kbd></dd><dt>Посмотреть в стороны</dt><dd><kbd>Z</kbd> <kbd>X</kbd></dd></dl><div class="dialog-actions">${primary('resume', 'К поездке')}</div>`);
+    openDialog('controls', `<h2>Управление</h2><dl class="controls-list"><dt>Газ</dt><dd><kbd>W</kbd> <kbd>↑</kbd></dd><dt>Руль</dt><dd><kbd>A</kbd> <kbd>D</kbd> <kbd>←</kbd> <kbd>→</kbd></dd><dt>Рабочий тормоз</dt><dd><kbd>Пробел</kbd></dd><dt>Экстренный тормоз</dt><dd><kbd>B</kbd></dd><dt>Ручник</dt><dd><kbd>V</kbd></dd><dt>Тормоз / задний ход</dt><dd><kbd>S</kbd> <kbd>↓</kbd></dd><dt>Поворотники</dt><dd><kbd>Q</kbd> <kbd>E</kbd></dd><dt>Аварийная сигнализация</dt><dd><kbd>H</kbd></dd><dt>Ближний свет</dt><dd><kbd>L</kbd></dd><dt>Камера</dt><dd><kbd>C</kbd></dd><dt>Посмотреть в стороны</dt><dd><kbd>Z</kbd> <kbd>X</kbd></dd></dl><div class="dialog-actions">${primary('resume', 'К поездке')}</div>`);
   }
 
   function endRide() {
@@ -581,16 +594,24 @@ export async function mount(root, account, token) {
   function runFrame(now) {
     const dt = Math.min((now - lastFrame) / 1000, 0.06);
     lastFrame = now;
-    const moving = car && drive && !dialog && !authorizationLost;
+    const moving = world && car && drive && !dialog && !authorizationLost;
     if (moving) {
       const braking = input.has('Space');
       const keys = {
         gas: input.has('KeyW') || input.has('ArrowUp'), reverse: input.has('KeyS') || input.has('ArrowDown'),
         left: input.has('KeyA') || input.has('ArrowLeft'), right: input.has('KeyD') || input.has('ArrowRight'), brake: braking,
+        emergency: input.has('KeyB'), handbrake: input.has('KeyV'), wet,
         speedLimit: episode?.shown && episode.scenario.id === 'breakdown-hazard' ? 5 : 25,
       };
       const vehicles = world.vehicles();
-      advanceCar(car, keys, dt, vehicles);
+      advanceCar(car, keys, dt, vehicles, world.motion);
+      const warning = dt > 0 && (drive.mode === 'free_drive' || practice?.scenarioId === 'lane') ? coach(car, vehicles, dt) : null;
+      if (warning !== lastWarning) {
+        lastWarning = warning;
+        elements['driving-warning'].hidden = !warning;
+        elements['warning-text'].textContent = warning?.text ?? '';
+        elements['warning-rules'].textContent = warning?.rules ?? '';
+      }
       cooldown = Math.max(0, cooldown - dt);
       neutralDistance += Math.abs(car.speed) * dt;
       if (episode) {
@@ -609,20 +630,22 @@ export async function mount(root, account, token) {
       elements.hazard.setAttribute('aria-pressed', String(car.hazards));
       elements.hazard.classList.toggle('lit', car.hazards && lights.left);
       elements.headlights.setAttribute('aria-pressed', String(car.lowBeam));
-      elements['surface-status'].hidden = car.surface === 'road';
-      elements['surface-status'].textContent = car.surface === 'sidewalk' ? 'Тротуар' : 'Вне проезжей части';
+      const status = [wet && 'Мокрый асфальт', car.skidding && 'Занос', input.has('KeyB') && 'Экстренное торможение',
+        car.surface === 'sidewalk' && 'Тротуар', car.surface === 'verge' && 'Вне проезжей части'].filter(Boolean).join(' · ');
+      elements['surface-status'].hidden = !status;
+      elements['surface-status'].textContent = status;
       drawMap(map, car, episode);
       hudTime = now;
     }
     const view = input.has('KeyZ') ? 'left' : input.has('KeyX') ? 'right' : carView;
     if (world && (moving || now - lastDraw >= (car ? 90 : reduceMotion ? 800 : 0))) {
-      world.draw(car, episode, view, now / 1000, input.has('Space') || input.has('KeyS') || input.has('ArrowDown'), moving || !car ? dt : 0);
+      world.draw(car, episode, view, now / 1000, car?.braking, moving || !car ? dt : 0);
       lastDraw = now;
     }
     requestAnimationFrame(runFrame);
   }
 
-  const driveKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space', 'KeyQ', 'KeyE', 'KeyH', 'KeyL', 'KeyZ', 'KeyX', 'KeyC']);
+  const driveKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space', 'KeyB', 'KeyV', 'KeyQ', 'KeyE', 'KeyH', 'KeyL', 'KeyZ', 'KeyX', 'KeyC']);
   window.addEventListener('keydown', (event) => {
     if (screen !== 'driving') return;
     if (event.code === 'Escape') {
@@ -655,8 +678,8 @@ export async function mount(root, account, token) {
     if (event.code === 'KeyE') toggleLights(car, 'right');
     if (event.code === 'KeyH') toggleLights(car, 'hazards');
     if (event.code === 'KeyL') toggleLights(car, 'headlights');
-  });
-  window.addEventListener('keyup', (event) => input.delete(event.code));
+  }, true);
+  window.addEventListener('keyup', (event) => input.delete(event.code), true);
   window.addEventListener('blur', () => { if (screen === 'driving' && !dialog) pause(); });
   window.addEventListener('online', flush);
   elements.categories.addEventListener('change', (event) => { chosenCategory = event.target.value; showCatalog(); });

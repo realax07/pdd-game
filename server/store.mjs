@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { CATALOG_VERSION, CITY, VEHICLE, SOURCE_REVISION, describeResult, getScenario, variantOf } from '../game/catalog.mjs';
 
-const contentRevisions = { 1: SOURCE_REVISION, 2: SOURCE_REVISION, 3: SOURCE_REVISION };
+const contentRevisions = { 1: SOURCE_REVISION, 2: SOURCE_REVISION, 3: SOURCE_REVISION, 4: SOURCE_REVISION };
 
 const isoNow = () => new Date().toISOString();
 

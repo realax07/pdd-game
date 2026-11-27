@@ -2,3 +2,5 @@ node_modules/
 .env
 .game-data/
 .DS_Store
+godot/.godot/
+godot/generated/

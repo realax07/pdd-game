@@ -1,0 +1,301 @@
+extends Node3D
+
+const Motion = preload("res://vehicle_motion.gd")
+const CityAsset = preload("res://generated/city.glb")
+const ModelAsset = preload("res://generated/models.glb")
+const SceneryAsset = preload("res://generated/scenery.glb")
+const SIGNAL_COLORS = [Color("ff3028"), Color("ffd04b"), Color("40ed92")]
+
+var _bridge: JavaScriptObject
+var _motion_callback: JavaScriptObject
+var _models: Node3D
+var _scenery: Node3D
+var _camera := Camera3D.new()
+var _environment := Environment.new()
+var _asphalt: StandardMaterial3D
+var _player: Dictionary
+var _interior: Node3D
+var _pedestrian: Node3D
+var _legs: Array[Node3D] = []
+var _traffic := {}
+var _markers := {}
+var _last_camera := ""
+var _wet := false
+var _last_skid := Vector3.INF
+var _skid_meshes: Array[MeshInstance3D] = []
+var _skid_cursor := 0
+var _native_pose := Vector3(-1.8, 0.034, -120)
+var _native_yaw := 0.0
+var _native_motion := {"speed": 0.0, "steer": 0.0, "slip": 0.0}
+
+func _ready() -> void:
+	var streets: Node3D = CityAsset.instantiate()
+	add_child(streets)
+	var asphalt := streets.find_child("Asphalt", true, false) as MeshInstance3D
+	if asphalt:
+		_asphalt = asphalt.get_active_material(0).duplicate() as StandardMaterial3D
+		asphalt.set_surface_override_material(0, _asphalt)
+	_models = ModelAsset.instantiate()
+	_scenery = SceneryAsset.instantiate()
+	_player = _part_cache(_instantiate(_models, "Player"))
+	_interior = _instantiate(_models, "Interior")
+	_pedestrian = _instantiate(_models, "Pedestrian")
+	for i in 2:
+		_legs.append(_pedestrian.find_child("Leg" + str(i), true, false))
+	_interior.hide()
+	_pedestrian.hide()
+	_camera.fov = 65.0
+	_camera.far = 410.0
+	add_child(_camera)
+	_camera.make_current()
+
+	_environment.background_mode = Environment.BG_COLOR
+	_environment.background_color = Color("a0b9c8")
+	_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_environment.ambient_light_color = Color("f1f3ee")
+	_environment.ambient_light_energy = 0.59
+	_environment.fog_enabled = true
+	_environment.fog_light_color = Color("adbdc4")
+	_environment.fog_density = 0.0037
+	var illumination := WorldEnvironment.new()
+	illumination.environment = _environment
+	add_child(illumination)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-54.0, -41.0, 0)
+	sun.light_color = Color("fff1dc")
+	sun.light_energy = 0.92
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 104.0
+	add_child(sun)
+	_create_skid_pool()
+	_native_frame(0.0)
+
+	if OS.has_feature("web"):
+		_bridge = JavaScriptBridge.get_interface("PddGame")
+		if _bridge != null:
+			_motion_callback = JavaScriptBridge.create_callback(_drive)
+			_bridge.motion = _motion_callback
+			_bridge.ready()
+
+func _exit_tree() -> void:
+	if is_instance_valid(_models):
+		_models.free()
+	if is_instance_valid(_scenery):
+		_scenery.free()
+
+func _drive(args: Array) -> void:
+	var request: Variant = JSON.parse_string(args[0])
+	if request is Dictionary:
+		_bridge.motionResult = JSON.stringify(Motion.step(request))
+
+func _instantiate(source: Node3D, template: String) -> Node3D:
+	var original := source.find_child(template, true, false) as Node3D
+	if original == null:
+		return null
+	var model := original.duplicate() as Node3D
+	add_child(model)
+	return model
+
+func _part_cache(node: Node3D) -> Dictionary:
+	var parts := {}
+	var pending: Array[Node] = [node]
+	while not pending.is_empty():
+		var part: Node = pending.pop_back()
+		var label := String(part.name)
+		pending.append_array(part.get_children())
+		for group in ["Brake", "LeftSignal", "RightSignal", "Headlight", "MainSignal", "ExitSignal", "RailSignal", "RailGate", "FrontWheel", "Wheel", "Officer", "Arm", "Train"]:
+			if label.begins_with(group):
+				if not parts.has(group):
+					parts[group] = []
+				if part is MeshInstance3D and group != "Wheel" and group != "FrontWheel":
+					var light := (part as MeshInstance3D).get_active_material(0).duplicate() as StandardMaterial3D
+					if light != null:
+						(part as MeshInstance3D).set_surface_override_material(0, light)
+						parts[group].append([label, light])
+				else:
+					parts[group].append([label, part])
+				break
+	for group in parts:
+		parts[group].sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	return {"node": node, "parts": parts}
+
+func _process(delta: float) -> void:
+	if _bridge == null:
+		_native_frame(delta)
+		return
+	var state: Variant = JSON.parse_string(_bridge.read())
+	if not state is Dictionary or not state.has("car"):
+		return
+	_set_wet(state.wet)
+	_vehicle_pose(_player, state.car)
+	var player_node: Node3D = _player.node
+	player_node.visible = not state.interior
+	_interior.transform = player_node.transform
+	_interior.visible = state.interior
+	_move_traffic(state.vehicles)
+	_show_pedestrian(state.pedestrian, state.time)
+	_show_markers(state.markers)
+	_camera_pose(state.camera, delta)
+	if state.skid and not state.interior:
+		_add_skids(player_node)
+	else:
+		_last_skid = Vector3.INF
+
+func _vehicle_pose(record: Dictionary, row: Array) -> void:
+	var node: Node3D = record.node
+	node.position = Vector3(row[2], row[3], row[4])
+	node.rotation = Vector3(row[6], row[5], 0.0)
+	var parts: Dictionary = record.parts
+	_lamps(parts.get("Brake", []), 2.3 if row[8] else 0.36)
+	_lamps(parts.get("LeftSignal", []), 2.5 if row[9] else 0.02)
+	_lamps(parts.get("RightSignal", []), 2.5 if row[10] else 0.02)
+	_lamps(parts.get("Headlight", []), 1.45 if row[11] else 0.0)
+	for entry in parts.get("FrontWheel", []):
+		entry[1].rotation = Vector3(row[12], row[7] * 0.45, 0.0)
+	for entry in parts.get("Wheel", []):
+		entry[1].rotation.x = row[12]
+
+func _lamps(entries: Array, brightness: float) -> void:
+	for entry in entries:
+		var lamp: StandardMaterial3D = entry[1]
+		lamp.emission_enabled = true
+		lamp.emission_energy_multiplier = brightness
+
+func _move_traffic(vehicles: Array) -> void:
+	var visible_ids := {}
+	for row: Array in vehicles:
+		var id: String = row[0]
+		visible_ids[id] = true
+		if not _traffic.has(id):
+			var model := _instantiate(_models, row[1])
+			if model == null:
+				continue
+			_traffic[id] = _part_cache(model)
+		_vehicle_pose(_traffic[id], row)
+	for id in _traffic.keys():
+		if not visible_ids.has(id):
+			_traffic[id].node.queue_free()
+			_traffic.erase(id)
+
+func _show_pedestrian(pose: Variant, time: float) -> void:
+	_pedestrian.visible = pose is Dictionary
+	if _pedestrian.visible:
+		_pedestrian.position = Vector3(pose.x, 0.045, pose.z)
+		_pedestrian.rotation.y = pose.yaw
+		for i in _legs.size():
+			_legs[i].rotation.x = sin(time * 10.0 + i * PI) * 0.45 if pose.walking else 0.0
+
+func _show_markers(markers: Array) -> void:
+	var current := {}
+	for marker: Dictionary in markers:
+		var key: String = marker.key
+		current[key] = true
+		if not _markers.has(key) or _markers[key].template != marker.template:
+			if _markers.has(key) and _markers[key].has("node"):
+				_markers[key].node.queue_free()
+			var model := _instantiate(_scenery, marker.template)
+			if model == null:
+				_markers[key] = {"template": marker.template}
+				continue
+			_markers[key] = _part_cache(model)
+			_markers[key].template = marker.template
+			model.position = Vector3(marker.x, 0, marker.z)
+			model.rotation.y = marker.yaw
+		if _markers[key].has("parts"):
+			_equipment_state(_markers[key].parts, marker.state)
+	for key in _markers.keys():
+		if not current.has(key):
+			if _markers[key].has("node"):
+				_markers[key].node.queue_free()
+			_markers.erase(key)
+
+func _equipment_state(parts: Dictionary, state: Dictionary) -> void:
+	for entry in parts.get("MainSignal", []) + parts.get("ExitSignal", []):
+		var label: String = entry[0]
+		var number := int(label.right(1)) % 3
+		var active: int = state.get("exit" if label.begins_with("Exit") else "signal", -1)
+		var lamp: StandardMaterial3D = entry[1]
+		lamp.albedo_color = SIGNAL_COLORS[number] if number == active else Color("303938")
+		lamp.emission = SIGNAL_COLORS[number]
+		lamp.emission_enabled = true
+		lamp.emission_energy_multiplier = 2.5 if number == active else 0.0
+	var phase: String = state.get("officer", "side")
+	for entry in parts.get("Officer", []):
+		entry[1].rotation.y = PI * 0.5 if phase == "side" else PI
+	for entry in parts.get("Arm", []):
+		if entry[0] == "Arm0":
+			entry[1].rotation.z = -PI if phase == "raised" else -PI * 0.5
+		else:
+			entry[1].rotation.z = 0.0 if phase == "raised" else PI * 0.5
+	var rail: Dictionary = state.get("rail", {})
+	for entry in parts.get("RailGate", []):
+		entry[1].rotation.z = 1.36 * (-1.0 if entry[0] == "RailGate0" else 1.0) * rail.get("raised", 1.0)
+	for entry in parts.get("RailSignal", []):
+		var active: bool = rail.get("red", false) and (int(entry[0].right(1)) + int(rail.flash)) % 2 == 0
+		entry[1].emission_enabled = active
+	for entry in parts.get("Train", []):
+		entry[1].visible = not rail.is_empty() and rail.trainSide > -62
+		entry[1].position.x = -rail.get("trainSide", 0.0)
+
+func _camera_pose(row: Array, delta: float) -> void:
+	var eye := Vector3(row[0], row[1], row[2])
+	var target := Vector3(row[3], row[4], row[5])
+	_camera.position = eye if _last_camera != row[6] else _camera.position.lerp(eye, 1.0 - exp(-delta * 24.0))
+	_last_camera = row[6]
+	_camera.look_at(target)
+
+func _set_wet(wet: bool) -> void:
+	if wet == _wet:
+		return
+	_wet = wet
+	_environment.background_color = Color("81969f") if wet else Color("a0b9c8")
+	if _asphalt:
+		_asphalt.roughness = 0.43 if wet else 0.97
+		_asphalt.albedo_color = Color("b8c7cb") if wet else Color.WHITE
+
+func _create_skid_pool() -> void:
+	var strip := PlaneMesh.new()
+	strip.size = Vector2(0.185, 0.72)
+	var rubber := StandardMaterial3D.new()
+	rubber.albedo_color = Color(0.08, 0.09, 0.095, 0.45)
+	rubber.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rubber.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	strip.material = rubber
+	for i in 96:
+		var mark := MeshInstance3D.new()
+		mark.mesh = strip
+		mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mark.hide()
+		add_child(mark)
+		_skid_meshes.append(mark)
+
+func _add_skids(node: Node3D) -> void:
+	if node.position.y > 0.073 or node.position.distance_to(_last_skid) < 0.56:
+		return
+	_last_skid = node.position
+	for side in [-0.83, 0.83]:
+		var mark := _skid_meshes[_skid_cursor]
+		var at := node.to_global(Vector3(side, 0, -1.34))
+		mark.position = Vector3(at.x, 0.022, at.z)
+		mark.rotation.y = node.rotation.y
+		mark.show()
+		_skid_cursor = (_skid_cursor + 1) % _skid_meshes.size()
+
+func _native_frame(delta: float) -> void:
+	if delta > 0.0:
+		var controls := _native_motion.duplicate()
+		controls.merge({"grip": 1.0, "dt": delta, "limit": 25.0, "on_road": true,
+			"gas": Input.is_physical_key_pressed(KEY_W), "reverse": Input.is_physical_key_pressed(KEY_S),
+			"left": Input.is_physical_key_pressed(KEY_A), "right": Input.is_physical_key_pressed(KEY_D),
+			"brake": Input.is_physical_key_pressed(KEY_SPACE), "emergency": Input.is_physical_key_pressed(KEY_B),
+			"handbrake": Input.is_physical_key_pressed(KEY_V)})
+		_native_motion = Motion.step(controls)
+		_native_yaw += _native_motion.turn
+		var heading: float = _native_yaw + _native_motion.slip
+		_native_pose += Vector3(sin(heading), 0, cos(heading)) * _native_motion.speed * delta
+	var offset := Vector3(sin(_native_yaw), 0, cos(_native_yaw))
+	var eye := _native_pose - offset * 8.5 + Vector3.UP * 4.77
+	var target := _native_pose + offset * 11.0 + Vector3.UP
+	_vehicle_pose(_player, ["player", "Player", _native_pose.x, _native_pose.y, _native_pose.z,
+		_native_yaw, 0.0, _native_motion.steer, int(_native_motion.get("braking", false)), 0, 0, 1, 0.0])
+	_camera_pose([eye.x, eye.y, eye.z, target.x, target.y, target.z, "native"], delta)
