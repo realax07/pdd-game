@@ -6,8 +6,8 @@ import { episodeSignal, makeEpisode, project, startCar, tickEpisode, trainingOri
 function scenario(scenarioId) {
   const origin = trainingOrigin(scenarioId);
   const episode = makeEpisode({ id: 'safety', scenarioId, origin, seed: 0 });
-  return { episode, step(along, speed, dt = 0.025, bump = null) {
-    return tickEpisode(episode, { ...project(origin, 1.8, along), yaw: origin.yaw, speed, bump }, dt);
+  return { episode, step(along, speed, dt = 0.025, bump = null, extra = {}, obstacles) {
+    return tickEpisode(episode, { ...project(origin, 1.8, along), yaw: origin.yaw, speed, bump, ...extra }, dt, obstacles);
   } };
 }
 
@@ -34,6 +34,35 @@ test('при жёлтом оценивается возможность обыч
   assert.equal(episodeSignal(waiting.episode), 'green');
   waiting.step(-10, 3);
   assert.equal(waiting.step(12, 5).outcome, 'passed');
+});
+
+test('резкое торможение оценивается с учётом угрозы столкновения', () => {
+  const harsh = { emergency: true, deceleration: 9 };
+  const clear = scenario('smooth-slowdown');
+  clear.step(-15, 10);
+  clear.step(-12, 7, 0.09, null, harsh, []);
+  clear.step(-4, 5);
+  assert.deepEqual(clear.step(14, 5).violations, ['harsh']);
+  const danger = scenario('smooth-slowdown');
+  danger.step(-15, 10);
+  const origin = danger.episode.origin;
+  danger.step(-12, 7, 0.09, null, harsh, [{ ...project(origin, 1.8, -5.5), speed: 0, yaw: origin.yaw }]);
+  assert.equal(danger.step(14, 5).outcome, 'passed');
+});
+
+test('за соседней остановившейся машиной оцениваются замедление и уступание пешеходу', () => {
+  const unsafe = scenario('crossing-occlusion');
+  unsafe.step(-18, 9);
+  unsafe.step(-9, 9);
+  unsafe.step(-4.5, 9);
+  unsafe.step(-2.4, 9, 4.8);
+  assert.deepEqual(unsafe.step(7, 7).violations, ['approach', 'pedestrian']);
+  const safe = scenario('crossing-occlusion');
+  safe.step(-18, 9);
+  safe.step(-10, 5);
+  safe.step(-5, 0, 7);
+  safe.step(-4.5, 3);
+  assert.equal(safe.step(7, 4).outcome, 'passed');
 });
 
 test('препятствие отличает остановку с запасом от контакта', () => {

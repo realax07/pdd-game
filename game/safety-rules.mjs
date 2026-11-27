@@ -23,10 +23,31 @@ export const safetyDriving = [
     pass: 'Вы оставили запас для торможения и сохранили дистанцию до машины впереди.',
     fail: 'Дистанции до автомобиля впереди не хватало для безопасного торможения в условиях задачи.',
   },
+  {
+    id: 'smooth-slowdown', title: 'Плавное замедление перед знаком', category: 'Скорость', location: 'street',
+    practiceOnly: true, startDistance: 37, rules: ['10.5', 'sign:3.24'],
+    instruction: 'Впереди ограничение 20 км/ч. Снизьте скорость к знаку рабочим тормозом. Резко тормозите только при угрозе столкновения.',
+    pass: 'Вы плавно снизили скорость к знаку и соблюдали ограничение.',
+    failures: {
+      harsh: ['На свободной полосе не было угрозы столкновения, которая требовала бы резкого торможения.', ['10.5']],
+      speed: ['В зоне знака скорость превысила установленное ограничение.', ['sign:3.24']],
+    },
+  },
+  {
+    id: 'crossing-occlusion', title: 'У перехода остановилась соседняя машина', category: 'Пешеходы', location: 'street',
+    practiceOnly: true, rules: ['14.2', '14.1', 'marking:1.14.1'],
+    instruction: 'Машина в соседней полосе остановилась перед переходом. Снизьте скорость и уступите пешеходу, если он выходит на вашу полосу.',
+    pass: 'Вы снизили скорость рядом с остановившейся машиной и проехали после освобождения перехода.',
+    failures: {
+      approach: ['Если попутная машина снизила скорость или остановилась перед переходом, тоже снизьте скорость или остановитесь.', ['14.2']],
+      pedestrian: ['Пешеход ещё пересекал вашу траекторию. Нужно уступить ему дорогу.', ['14.1']],
+    },
+  },
 ];
 
 export const barrierAt = 2.5;
 export const followingGap = (speed, leaderSpeed) => 2.4 + speed * 0.8 + Math.max(0, speed ** 2 - leaderSpeed ** 2) / 11.2;
+export const normalStoppingDistance = (speed, brakeFactor = 1) => Math.abs(speed) * 0.1 + speed ** 2 / (11.2 * brakeFactor);
 
 export function yellowSignal(episode) {
   if (episode.yellowAt === undefined) return 'green';
@@ -34,7 +55,7 @@ export function yellowSignal(episode) {
   return elapsed < 3 ? 'yellow' : elapsed < 7.5 ? 'red' : 'green';
 }
 
-export function evaluateSafety(episode, { along, side, front, kph, car, actor, forward, dt, fail, finish }) {
+export function evaluateSafety(episode, { along, side, front, kph, car, actor, forward, emergencyNeeded, dt, fail, finish }) {
   switch (episode.scenario.id) {
     case 'emergency-stop':
       if (along > -7 && along < barrierAt && car.bump === 'traffic' && Math.abs(side - actor.side) < 1.85) {
@@ -51,7 +72,7 @@ export function evaluateSafety(episode, { along, side, front, kph, car, actor, f
       const inLane = side > 0 && side < 7.3;
       if (episode.yellowAt === undefined && inLane && along >= -20.5) {
         episode.yellowAt = episode.seconds;
-        episode.canContinueOnYellow = car.speed ** 2 / 11.2 > Math.max(0, -8.4 - front) + 0.15;
+        episode.canContinueOnYellow = normalStoppingDistance(car.speed, car.vehicle?.brake) > Math.max(0, -8.4 - front) + 0.15;
       }
       if (!episode.committed && inLane && front >= -8.4 && forward) {
         const signal = yellowSignal(episode);
@@ -81,6 +102,23 @@ export function evaluateSafety(episode, { along, side, front, kph, car, actor, f
       if (along > 18) return finish(episode.safelyFollowed > 1.25 ? 'passed' : 'aborted');
       break;
     }
+    case 'smooth-slowdown':
+      if (car.emergency && car.deceleration > 6.15 && kph > 2 && !emergencyNeeded) fail('harsh');
+      if (front >= -3 && along < 14 && kph > 20.5) fail('speed');
+      if (along >= 14 && side > 0 && side < 7.3) return finish();
+      break;
+    case 'crossing-occlusion':
+      if (front >= -18 && front < -2.8 && side > 0 && side < 3.54) {
+        episode.approachSpeed = Math.max(episode.approachSpeed ?? 0, kph);
+        episode.slowedByCrossing ||= kph <= 15 || episode.approachSpeed - kph >= 2.5;
+      }
+      if (!episode.committed && front >= -2.8 && side > 0 && side < 3.54 && forward) {
+        if (!episode.slowedByCrossing && kph > 15) fail('approach');
+        episode.committed = true;
+      }
+      if (front >= -1.1 && along < 2 && forward && Math.abs(actor.side - side) < 1.9) fail('pedestrian');
+      if (episode.committed && along >= 6 && side > 0 && side < 3.54) return finish();
+      break;
   }
   return null;
 }

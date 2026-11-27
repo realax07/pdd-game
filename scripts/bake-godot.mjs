@@ -3,9 +3,8 @@ import { createCanvas, CanvasElement } from '@napi-rs/canvas';
 import { Blob } from 'node:buffer';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { buildCity, makeActorTemplates, makeObstacle, makeScenery, makeVehicle } from './city-assets.mjs';
+import { buildCity, makeActorTemplates, makeObstacle, makeScenery, makeTransit } from './city-assets.mjs';
 import { drivingScenarios, variantOf } from '../game/catalog.mjs';
-import { createTraffic } from '../game/traffic.mjs';
 import { sceneryTemplate, vehicleTemplate } from '../game/scene-layout.mjs';
 
 // Three's build-time exporter expects these browser APIs for canvas-backed sign textures.
@@ -48,14 +47,11 @@ buildCity(city);
 await bake('city', city);
 
 const models = new THREE.Scene();
-const player = makeVehicle(0x269487, 'sedan', true);
-player.name = 'Player';
-models.add(player, ...makeActorTemplates(), makeObstacle());
-const samples = [...createTraffic(), { model: 'crossover', color: 0xb67955 }, { model: 'bus', color: 0xb67955 },
-  { model: 'tram', color: 0xb85448 }, { model: 'hatch', color: 0xb85448 }];
-for (const [name, [{ color, model }]] of Map.groupBy(samples, ({ color, model }) => vehicleTemplate(model, color))) {
-  const vehicle = makeVehicle(color, model);
-  vehicle.name = name;
+models.add(...makeActorTemplates(), makeObstacle());
+const samples = [{ model: 'bus', color: 0xb67955 }, { model: 'tram', color: 0xb85448 }];
+for (const { color, model } of samples) {
+  const vehicle = makeTransit(model);
+  vehicle.name = vehicleTemplate(model, color);
   models.add(vehicle);
 }
 await bake('models', models);

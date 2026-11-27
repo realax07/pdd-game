@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
 import { MODES, getScenario } from '../game/catalog.mjs';
+import { vehicleById } from '../game/vehicles.mjs';
 import { districtBounds } from '../game/district.mjs';
 import { buildRoadPolygons } from './road-geometry.mjs';
 import { openStore } from './store.mjs';
@@ -37,7 +38,7 @@ process.umask(0o077);
 const store = openStore(resolve(root, env.GAME_DB_PATH ?? `.game-data/${local ? 'local' : 'production'}.sqlite`));
 const mime = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
 const assets = new Map([
-  ...['app', 'catalog', 'advanced-driving', 'priority-driving', 'decisions', 'rule-sources', 'markings', 'city', 'district', 'simulation', 'traffic', 'vehicle-collision', 'road-markings', 'scene-layout', 'driving-coach', 'safety-rules'].map((name) => [`assets/${name}.mjs`, [`game/${name}.mjs`, 'js']]),
+  ...['app', 'catalog', 'advanced-driving', 'priority-driving', 'decisions', 'rule-sources', 'markings', 'city', 'district', 'simulation', 'traffic', 'vehicle-collision', 'road-markings', 'scene-layout', 'driving-coach', 'safety-rules', 'vehicles'].map((name) => [`assets/${name}.mjs`, [`game/${name}.mjs`, 'js']]),
   ['assets/style.css', ['game/style.css', 'css']],
 ]);
 const godotDir = resolve(root, env.GAME_GODOT_BUILD ?? '.game-data/godot');
@@ -241,9 +242,10 @@ const server = createServer(async (request, response) => {
       return json(response, 200, store.progress(user, mode, offset, format));
     }
     if (method === 'POST' && path === 'api/drives') {
-      const { mode } = await body(request);
+      const { mode, vehicleId } = await body(request);
       if (!MODES.includes(mode)) throw new HttpError(400, 'Неизвестный режим.');
-      return json(response, 201, store.startDrive(user, mode));
+      if (vehicleId !== undefined && !vehicleById(vehicleId)) throw new HttpError(400, 'Неизвестный автомобиль.');
+      return json(response, 201, store.startDrive(user, mode, vehicleId));
     }
     if (method === 'POST' && path === 'api/attempts') {
       const attempt = store.assign(user, normalizeAssignment(await body(request)));

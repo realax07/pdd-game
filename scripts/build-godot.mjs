@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
@@ -9,7 +10,6 @@ import { createGzip } from 'node:zlib';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const project = join(root, 'godot');
 const output = join(root, '.game-data', 'godot');
-const editor = process.env.GODOT_BIN ?? 'godot';
 
 function run(binary, args) {
   const result = spawnSync(binary, args, { cwd: root, stdio: 'inherit' });
@@ -17,11 +17,26 @@ function run(binary, args) {
   if (result.status !== 0) throw new Error(`${binary} завершился со статусом ${result.status}.`);
 }
 
-const version = spawnSync(editor, ['--version'], { encoding: 'utf8' });
-const minorVersion = version.stdout?.trim().match(/^4\.(\d+)\./)?.[1];
-if (version.status !== 0 || !minorVersion || Number(minorVersion) < 6) {
-  throw new Error('Нужен Godot 4.6 или новее и соответствующие шаблоны экспорта. Путь к редактору задаётся GODOT_BIN.');
+function findEditor() {
+  const custom = process.env.GODOT_BIN;
+  const candidates = custom ? [custom] : ['godot', 'godot4'];
+  if (!custom && process.platform === 'darwin') {
+    candidates.push('/Applications/Godot.app/Contents/MacOS/Godot', join(homedir(), 'Applications/Godot.app/Contents/MacOS/Godot'));
+  }
+  const unsupported = [];
+  for (const binary of candidates) {
+    const version = spawnSync(binary, ['--version'], { encoding: 'utf8' });
+    if (version.error?.code === 'ENOENT') continue;
+    const reported = version.stdout?.trim();
+    const minor = Number(reported?.match(/^4\.(\d+)\./)?.[1]);
+    if (version.status === 0 && minor >= 6) return binary;
+    unsupported.push(`${binary} (${reported || version.error?.message || 'не запускается'})`);
+  }
+  if (unsupported.length) throw new Error(`Нужен Godot 4.6 или новее. Найдено: ${unsupported.join(', ')}. Путь можно задать через GODOT_BIN.`);
+  throw new Error(custom ? `Редактор Godot не найден по пути GODOT_BIN: ${custom}`
+    : 'Godot не найден. Установите Godot 4.6 или новее либо задайте GODOT_BIN. На macOS поддерживаются /Applications и ~/Applications.');
 }
+const editor = findEditor();
 
 await mkdir(dirname(output), { recursive: true });
 const stage = await mkdtemp(join(dirname(output), 'godot-build-'));

@@ -3,7 +3,8 @@ import { obstructionAt, roundaboutOrigin, scenariosAt, start, surfaceAt, trainin
 import { evaluateAdvanced } from './advanced-driving.mjs';
 import { busActor, circleActor, finishingGreenAt, progressPriority } from './priority-driving.mjs';
 import { footprint, movingFootprintsOverlap } from './vehicle-collision.mjs';
-import { barrierAt, evaluateSafety, yellowSignal } from './safety-rules.mjs';
+import { barrierAt, evaluateSafety, normalStoppingDistance, yellowSignal } from './safety-rules.mjs';
+import { defaultVehicle } from './vehicles.mjs';
 
 export const START = start;
 
@@ -21,10 +22,10 @@ export function measure(origin, point) {
   return { side: -cos * x + sin * z, along: sin * x + cos * z };
 }
 
-export function startCar(origin = START, distance = 32, side = 1.8, lowBeam = true) {
+export function startCar(origin = START, distance = 32, side = 1.8, lowBeam = true, vehicle = defaultVehicle) {
   const spawn = project(origin, side, -distance);
   return { ...spawn, y: surfaceAt(spawn).y, pitch: 0, yaw: origin.yaw, speed: 0, steer: 0, slip: 0, skidding: false,
-    indicator: null, hazards: false, lowBeam, bump: null, surface: 'road' };
+    indicator: null, hazards: false, lowBeam, bump: null, surface: 'road', vehicle, length: vehicle.length, width: vehicle.width };
 }
 
 export function toggleLights(car, light) {
@@ -42,8 +43,10 @@ export function signalLights(car, time) {
 }
 
 function carCollision(car, pose, nearby) {
-  const fixed = obstructionAt(project(pose, 0, 1.42), 0.9) ?? obstructionAt(project(pose, 0, -1.42), 0.9)
-    ?? obstructionAt(pose, 0.9);
+  const radius = (car.width ?? 1.89) * 0.48;
+  const overhang = (car.length ?? 4.64) / 2 - radius;
+  const fixed = obstructionAt(project(pose, 0, overhang), radius) ?? obstructionAt(project(pose, 0, -overhang), radius)
+    ?? obstructionAt(pose, radius);
   if (fixed) return fixed;
   const obstacles = nearby.filter((other) => (car.x - other.x) ** 2 + (car.z - other.z) ** 2 < 21 ** 2).map((other) => footprint(other));
   return movingFootprintsOverlap(car, pose, obstacles) ? 'traffic' : null;
@@ -74,19 +77,27 @@ export function advanceCar(car, input, dt, nearby = [], move = referenceMotion) 
   const current = surfaceAt(car);
   const onRoad = current.type === 'road';
   const surfaceLimit = onRoad ? 25 : current.type === 'sidewalk' ? 8.5 : 5.8;
+  const vehicle = car.vehicle ?? defaultVehicle;
+  const initialSpeed = car.speed;
   const nextMotion = move({
     speed: car.speed, steer: car.steer, slip: car.slip ?? 0, dt, on_road: onRoad,
+    wheelbase: vehicle.wheelbase, steering: vehicle.steering, brakeFactor: vehicle.brake,
+    acceleration: vehicle.acceleration, pressure: car.brakePressure ?? 0,
     grip: roadGrip(current.type, input.wet), limit: Math.min(surfaceLimit, input.speedLimit ?? 25),
     gas: Boolean(input.gas), reverse: Boolean(input.reverse), brake: Boolean(input.brake),
     emergency: Boolean(input.emergency), handbrake: Boolean(input.handbrake), left: Boolean(input.left), right: Boolean(input.right),
   });
   const yaw = car.yaw + nextMotion.turn;
-  const next = { ...project({ x: car.x, z: car.z, yaw: yaw + nextMotion.slip }, 0, nextMotion.speed * dt), yaw };
-  Object.assign(car, { speed: nextMotion.speed, steer: nextMotion.steer, slip: nextMotion.slip, skidding: nextMotion.skidding, braking: nextMotion.braking });
-  car.bump = Math.abs(car.speed) > 0.01 ? carCollision(car, next, nearby) : null;
+  const travel = nextMotion.travel ?? nextMotion.speed * dt;
+  const next = { ...project({ x: car.x, z: car.z, yaw: yaw - nextMotion.turn * 0.5 + nextMotion.slip }, 0, travel), yaw };
+  Object.assign(car, { speed: nextMotion.speed, steer: nextMotion.steer, wheelAngle: nextMotion.wheelAngle, slip: nextMotion.slip,
+    skidding: nextMotion.skidding, braking: nextMotion.braking, brakePressure: nextMotion.pressure,
+    deceleration: nextMotion.deceleration ?? (Math.abs(initialSpeed) - Math.abs(nextMotion.speed)) / dt, emergency: input.emergency });
+  car.bump = Math.abs(travel) > 0.0001 ? carCollision(car, next, nearby) : null;
   if (car.bump) {
     car.speed *= 0.35;
     car.slip = 0;
+    car.skidding = false;
   } else {
     Object.assign(car, next);
   }
@@ -95,8 +106,9 @@ export function advanceCar(car, input, dt, nearby = [], move = referenceMotion) 
   const ground = surfaceAt(car);
   const response = 1 - Math.exp(-dt * 10);
   car.y += ((front.y + rear.y + 2 * ground.y) / 4 - car.y) * response;
-  const compression = input.emergency && Math.abs(car.speed) > 0.8 ? 0.032 : 0;
+  const compression = car.braking ? Math.max(0, car.deceleration) * 0.0057 : 0;
   car.pitch += ((rear.y - front.y) * 0.26 + compression - car.pitch) * response;
+  car.roll = (car.roll ?? 0) + ((nextMotion.roll ?? 0) - (car.roll ?? 0)) * response;
   car.surface = ground.type;
   return car;
 }
@@ -181,6 +193,8 @@ export function episodeActor(episode, t = episode.actorSeconds ?? episode.second
       return { side: -1.8, along: 28 - move, yaw: episode.origin.yaw + Math.PI, kind: 'car' };
     case 'pedestrian':
       return { side: Math.max(-8.8, 8.4 - Math.max(0, t - 0.1) * 1.65), along: 0, yaw: episode.origin.yaw + Math.PI / 2, kind: 'person' };
+    case 'crossing-occlusion':
+      return { side: Math.max(-8.8, 8.1 - Math.max(0, t - 0.9) * 1.55), along: 0, yaw: episode.origin.yaw + Math.PI / 2, kind: 'person' };
     case 'turning-pedestrian':
       return { side: 10.1, along: Math.max(-9, 8.1 - Math.max(0, t - 0.45) * 1.68), yaw: episode.origin.yaw + Math.PI, kind: 'person' };
     case 'lane':
@@ -241,7 +255,7 @@ export function tickEpisode(episode, car, dt, traffic) {
   const actor = episodeActor(episode);
   const forward = car.speed > 0.35;
   const followsLane = Math.cos(car.yaw - origin.yaw) > 0.9;
-  const front = along + 2.2;
+  const front = along + (car.length ?? 4.4) / 2;
   const fail = (code = 'decision') => episode.violations.add(code);
   const finish = (outcome = 'passed') => episodeResult(episode, outcome);
 
@@ -303,7 +317,14 @@ export function tickEpisode(episode, car, dt, traffic) {
       break;
     }
     default: {
-      const state = { along, side, front, kph, actor, forward, followsLane, car, dt, fail, finish, vehicleBlocked };
+      const emergencyNeeded = scenario.id === 'smooth-slowdown' && car.emergency && traffic?.some((other) => {
+        const relative = measure(car, other);
+        const closing = Math.max(0, car.speed + (car.deceleration ?? 0) * dt - Math.max(0, (other.speed ?? 0) * Math.cos(other.yaw - car.yaw)));
+        const clearance = relative.along - ((car.length ?? 4.64) + (other.length ?? 4.7)) / 2;
+        return closing > 1 && relative.along > 0 && Math.abs(relative.side) < ((car.width ?? 1.89) + (other.width ?? 1.9)) * 0.5
+          && clearance < normalStoppingDistance(closing, car.vehicle?.brake) + 1.5;
+      });
+      const state = { along, side, front, kph, actor, forward, followsLane, car, dt, fail, finish, vehicleBlocked, emergencyNeeded };
       const advanced = evaluateAdvanced(episode, state) ?? progressPriority(episode, state) ?? evaluateSafety(episode, state);
       if (advanced) return advanced;
       if (scenario.layout === 'roundabout') return null;

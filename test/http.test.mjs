@@ -75,7 +75,11 @@ test('проверка автошколы, изоляция, повторная 
   assert.equal(JSON.parse((await road.text()).slice('export default '.length, -1)).asphalt.length, 1);
   assert.equal((await read('api/progress', { cookie })).status, 401);
 
-  const drive = await (await read('api/drives', { method: 'POST', token: 'fixture-token-a', data: { mode: 'scenario_practice' } })).json();
+  assert.equal((await read('api/drives', { method: 'POST', token: 'fixture-token-a', data: { mode: 'scenario_practice', vehicleId: 'unknown' } })).status, 400);
+  const drive = await (await read('api/drives', { method: 'POST', token: 'fixture-token-a', data: { mode: 'scenario_practice', vehicleId: 'city-hatch' } })).json();
+  assert.equal(drive.vehicleId, 'city-hatch');
+  const legacyDrive = await (await read('api/drives', { method: 'POST', token: 'fixture-token-a', data: { mode: 'free_drive' } })).json();
+  assert.equal(legacyDrive.vehicleId, 'training-sedan');
   const params = { driveId: drive.id, scenarioId: 'speed', seed: 0, origin: { x: 0, z: -41, yaw: 0 } };
   const round = await read('api/attempts', { method: 'POST', token: 'fixture-token-a', data: {
     ...params, scenarioId: 'roundabout-drive', origin: { x: -228, z: 76, yaw: 0 },
@@ -95,6 +99,7 @@ test('проверка автошколы, изоляция, повторная 
   assert.deepEqual(progress.totals, { failed: 1 });
   assert.deepEqual(progress.attempts, { speed: 'failed' });
   assert.equal(progress.summary[0].failed, 1);
+  assert.equal(progress.history[0].vehicleId, 'city-hatch');
   assert.deepEqual((await (await read('api/progress?mode=free_drive', { token: 'fixture-token-a' })).json()).history, []);
   assert.deepEqual((await (await read('api/progress', { token: 'fixture-token-b', cookie })).json()).history, []);
 

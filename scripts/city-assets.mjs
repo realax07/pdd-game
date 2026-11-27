@@ -97,154 +97,13 @@ function facade(palette, random, floors, base = false) {
   });
 }
 
-function stadiumShape(sections) {
-  const vertices = [];
-  for (const { z, width, bottom, shoulder, crown } of sections) {
-    const ring = [
-      [-width * 0.78, bottom], [-width, bottom + 0.22], [-width, shoulder - 0.13], [-width * 0.86, shoulder],
-      [-width * 0.58, crown], [width * 0.58, crown], [width * 0.86, shoulder], [width, shoulder - 0.13],
-      [width, bottom + 0.22], [width * 0.78, bottom],
-    ];
-    for (const [x, y] of ring) vertices.push(x, y, z);
-  }
-  const indices = [];
-  for (let row = 1; row < sections.length; row++) {
-    for (let column = 0; column < 10; column++) {
-      const a = (row - 1) * 10 + column;
-      const b = (row - 1) * 10 + (column + 1) % 10;
-      indices.push(a, b, b + 10, a, b + 10, a + 10);
-    }
-  }
-  const last = (sections.length - 1) * 10;
-  for (let i = 1; i < 9; i++) indices.push(0, i + 1, i, last, last + i, last + i + 1);
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-const body = stadiumShape([
-  { z: -2.28, width: 0.79, bottom: 0.46, shoulder: 0.82, crown: 0.91 },
-  { z: -2.16, width: 0.98, bottom: 0.32, shoulder: 0.93, crown: 0.99 },
-  { z: -1.65, width: 1.01, bottom: 0.31, shoulder: 0.98, crown: 1.04 },
-  { z: -0.4, width: 0.99, bottom: 0.31, shoulder: 1.01, crown: 1.04 },
-  { z: 0.7, width: 0.97, bottom: 0.31, shoulder: 0.99, crown: 1.02 },
-  { z: 1.82, width: 0.97, bottom: 0.31, shoulder: 0.82, crown: 0.91 },
-  { z: 2.22, width: 0.88, bottom: 0.34, shoulder: 0.73, crown: 0.79 },
-]);
-const cabinGeometry = stadiumShape([
-  { z: -1.47, width: 0.7, bottom: 0.93, shoulder: 1.05, crown: 1.07 },
-  { z: -0.85, width: 0.75, bottom: 0.95, shoulder: 1.42, crown: 1.5 },
-  { z: 0.32, width: 0.74, bottom: 0.95, shoulder: 1.44, crown: 1.5 },
-  { z: 1.18, width: 0.77, bottom: 0.92, shoulder: 1.03, crown: 1.04 },
-]);
-const tallCabin = stadiumShape([
-  { z: -1.99, width: 0.76, bottom: 1.0, shoulder: 1.08, crown: 1.17 },
-  { z: -1.39, width: 0.80, bottom: 1.01, shoulder: 1.53, crown: 1.6 },
-  { z: 0.37, width: 0.76, bottom: 0.99, shoulder: 1.50, crown: 1.57 },
-  { z: 1.22, width: 0.78, bottom: 0.95, shoulder: 1.05, crown: 1.08 },
-]);
-const wheelArch = new THREE.TorusGeometry(0.366, 0.035, 6, 18, Math.PI).rotateY(Math.PI / 2);
 const wheel = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 22).rotateZ(Math.PI / 2);
 const rim = new THREE.CylinderGeometry(0.232, 0.232, 0.254, 18).rotateZ(Math.PI / 2);
-const hub = new THREE.CylinderGeometry(0.09, 0.09, 0.28, 12).rotateZ(Math.PI / 2);
-const glass = new THREE.MeshStandardMaterial({ color: 0x304550, roughness: 0.23, metalness: 0.29, side: THREE.DoubleSide });
 const tire = material(0x222429);
 const silver = new THREE.MeshStandardMaterial({ color: 0xbac2c6, metalness: 0.63, roughness: 0.31 });
 
 function lamp(color, emissive = color, intensity = 0.55) {
   return new THREE.MeshStandardMaterial({ color, emissive, emissiveIntensity: intensity, roughness: 0.32 });
-}
-
-function vehicle(color, model = 'sedan', detail = false) {
-  if (model === 'bus' || model === 'tram') return transitVehicle(model);
-  const car = new THREE.Group();
-  const shellGroup = new THREE.Group();
-  car.add(shellGroup);
-  const paint = new THREE.MeshPhysicalMaterial({ color, metalness: 0.28, roughness: 0.29, clearcoat: 0.83, side: THREE.DoubleSide });
-  const shell = new THREE.Mesh(body, paint);
-  shell.castShadow = true;
-  const tall = model !== 'sedan';
-  shellGroup.add(shell, new THREE.Mesh(tall ? tallCabin : cabinGeometry, glass));
-  if (model === 'hatch') shellGroup.scale.set(0.92, 0.95, 0.86);
-  if (model === 'wagon') shellGroup.scale.set(1, 0.97, 1.03);
-  if (model === 'crossover') shellGroup.scale.set(1.04, 1.13, 0.97);
-  box(shellGroup, 1.2, 0.055, tall ? 1.7 : 1.15, 0, tall ? 1.57 : 1.49, tall ? -0.51 : -0.24, paint);
-  box(shellGroup, 1.43, 0.12, 0.042, 0, 0.55, 2.232, 0x262b2d);
-  box(shellGroup, 1.03, 0.031, 0.038, 0, 0.625, 2.235, silver);
-  box(shellGroup, 0.63, 0.15, 0.04, 0, 0.70, 2.232, 0x303639);
-  box(shellGroup, 0.67, 0.022, 0.042, 0, 0.71, 2.252, silver);
-  box(shellGroup, 1.52, 0.075, 0.09, 0, 0.43, -2.235, 0x283336);
-  box(shellGroup, 0.55, 0.138, 0.054, 0, 0.62, -2.288, 0x121719);
-  box(shellGroup, 0.42, 0.102, 0.032, 0, 0.64, -2.325, 0xe4e6dc);
-  const plate = canvasTexture(192, 48, (ctx, w, h) => {
-    ctx.fillStyle = '#f4f2dc';
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#182427';
-    ctx.font = 'bold 35px sans-serif';
-    ctx.fillText(detail ? 'А 026 МО' : 'М 415 ОР', 7, 37, 140);
-    ctx.font = 'bold 19px sans-serif';
-    ctx.fillText('77', 149, 22);
-    ctx.font = '11px sans-serif';
-    ctx.fillText('RUS', 151, 40);
-  });
-  const registration = new THREE.Mesh(plane, new THREE.MeshStandardMaterial({ map: plate, roughness: 0.7 }));
-  registration.scale.set(0.43, 0.105, 1);
-  registration.position.set(0, 0.64, -2.343);
-  registration.rotation.y = Math.PI;
-  shellGroup.add(registration);
-  car.userData.wheels = [];
-  car.userData.blinkers = { left: [], right: [] };
-  car.userData.headlights = [];
-  for (const side of [-1, 1]) {
-    const sideName = side === 1 ? 'left' : 'right';
-    box(shellGroup, 0.054, 0.085, 2.06, side * 0.985, 0.4, 0.06, model === 'crossover' ? 0x222529 : 0x404b4c);
-    for (const z of [-1.46, 1.4]) {
-      const wheelMesh = new THREE.Mesh(wheel, tire);
-      const rimMesh = new THREE.Mesh(rim, material(0x41494c));
-      const hubMesh = new THREE.Mesh(hub, material(0x454d53));
-      const parts = new THREE.Group();
-      parts.position.set(side * 0.922, 0.34, z);
-      parts.add(wheelMesh, rimMesh, hubMesh);
-      const arch = new THREE.Mesh(wheelArch, model === 'crossover' ? material(0x282d2d) : paint);
-      arch.position.set(side * 1.018, 0.353, z);
-      shellGroup.add(arch);
-      if (detail) {
-        for (let index = 0; index < 6; index++) {
-          const angle = index * Math.PI / 3;
-          const spoke = box(parts, 0.018, 0.159, 0.035, side * 0.137, Math.cos(angle) * 0.127, Math.sin(angle) * 0.127, silver);
-          spoke.rotation.x = angle;
-        }
-      } else {
-        const cap = new THREE.Mesh(hub, silver);
-        cap.scale.set(1, 2.15, 2.15);
-        parts.add(cap);
-      }
-      shellGroup.add(parts);
-      car.userData.wheels.push({ parts, front: z > 0 });
-    }
-    const head = box(shellGroup, 0.50, 0.11, 0.09, side * 0.64, 0.768, 2.185, 0x36464c);
-    head.rotation.y = side * 0.19;
-    const light = box(shellGroup, 0.37, 0.045, 0.085, side * 0.62, 0.788, 2.219, lamp(0xcadce8, 0xecfaff, 0.37));
-    light.rotation.y = side * 0.17;
-    car.userData.headlights.push(light.material);
-    box(shellGroup, 0.49, 0.135, 0.066, side * 0.61, 0.811, -2.245, 0x481d22);
-    const rear = box(shellGroup, 0.36, 0.058, 0.067, side * 0.55, 0.825, -2.275, lamp(0xb81d21, 0xf21b20, 0.5));
-    const amber = lamp(0x704122, 0xffb62e, 0.05);
-    box(shellGroup, 0.158, 0.053, 0.074, side * 0.793, 0.815, -2.271, amber);
-    box(shellGroup, 0.146, 0.063, 0.074, side * 0.825, 0.734, 2.197, amber).rotation.y = side * 0.28;
-    box(shellGroup, 0.068, 0.047, 0.123, side * 1.056, 1.059, 0.773, amber);
-    car.userData.blinkers[sideName].push(amber);
-    car.userData[side === 1 ? 'brakeLeft' : 'brakeRight'] = rear;
-    box(shellGroup, 0.247, 0.127, 0.238, side * 0.981, 1.071, 0.745, paint);
-    box(shellGroup, 0.139, 0.083, 0.018, side * 1.014, 1.077, 0.618, silver);
-    box(shellGroup, 0.045, tall ? 0.51 : 0.43, 0.078, side * 0.723, 1.245, -0.19, 0x233039).rotation.z = side * 0.11;
-    box(shellGroup, 0.022, 0.036, 0.155, side * 0.997, 0.92, 0.02, 0x344348);
-    box(shellGroup, 0.022, 0.036, 0.155, side * 0.996, 0.91, -0.82, 0x344348);
-    if (model === 'crossover') box(shellGroup, 0.085, 0.055, 1.42, side * 0.535, 1.645, -0.51, silver);
-  }
-  return car;
 }
 
 function transitVehicle(type) {
@@ -1115,8 +974,8 @@ function railway(parent, origin) {
   return { gates, controls, train };
 }
 
-export function makeVehicle(color, model = 'sedan', detail = false) {
-  const root = vehicle(color, model, detail);
+export function makeTransit(model) {
+  const root = transitVehicle(model);
   const { brakeLeft, brakeRight, blinkers, headlights, wheels } = root.userData;
   brakeLeft.name = 'BrakeLeft';
   brakeRight.name = 'BrakeRight';
@@ -1182,6 +1041,10 @@ export function makeScenery(scenario, variant) {
     roadSign(ephemeral, origin, 7.8, -18, 'speed', variant.speedLimit);
     roadSign(ephemeral, origin, 7.8, 18, 'end');
   }
+  if (scenario.id === 'smooth-slowdown') {
+    roadSign(ephemeral, origin, 7.8, -3, 'speed', 20);
+    roadSign(ephemeral, origin, 7.8, 14, 'end');
+  }
   if (scenario.id === 'stop') {
     roadSign(ephemeral, origin, 7.8, -15, variant.stopSign);
     roadSign(ephemeral, origin, 7.8, 9, 'end');
@@ -1190,7 +1053,7 @@ export function makeScenery(scenario, variant) {
     roadSign(ephemeral, origin, 7.8, -18, 'residential');
     roadSign(ephemeral, origin, 7.8, 18, 'residential-end');
   }
-  if (scenario.id === 'pedestrian' || scenario.id === 'parking-crossing') {
+  if (['pedestrian', 'crossing-occlusion', 'parking-crossing'].includes(scenario.id)) {
     roadSign(ephemeral, origin, 7.8, -2.45, 'crossing');
     crossing(ephemeral, origin);
   }

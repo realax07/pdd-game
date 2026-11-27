@@ -1,6 +1,7 @@
 extends Node3D
 
 const Motion = preload("res://vehicle_motion.gd")
+const CarModels = preload("res://car_models.gd")
 const CityAsset = preload("res://generated/city.glb")
 const ModelAsset = preload("res://generated/models.glb")
 const SceneryAsset = preload("res://generated/scenery.glb")
@@ -14,6 +15,9 @@ var _camera := Camera3D.new()
 var _environment := Environment.new()
 var _asphalt: StandardMaterial3D
 var _player: Dictionary
+var _car_models := CarModels.new()
+var _player_model := "sedan"
+var _player_paint := "#269487"
 var _interior: Node3D
 var _pedestrian: Node3D
 var _legs: Array[Node3D] = []
@@ -37,7 +41,7 @@ func _ready() -> void:
 		asphalt.set_surface_override_material(0, _asphalt)
 	_models = ModelAsset.instantiate()
 	_scenery = SceneryAsset.instantiate()
-	_player = _part_cache(_instantiate(_models, "Player"))
+	_player = _new_car(_player_model, Color(_player_paint), true)
 	_interior = _instantiate(_models, "Interior")
 	_pedestrian = _instantiate(_models, "Pedestrian")
 	for i in 2:
@@ -96,6 +100,23 @@ func _instantiate(source: Node3D, template: String) -> Node3D:
 	add_child(model)
 	return model
 
+func _new_car(model: String, color: Color, detailed: bool = false) -> Dictionary:
+	var instance := _car_models.create(model, color, detailed)
+	add_child(instance)
+	return _part_cache(instance)
+
+func _select_player(row: Array) -> void:
+	var model: String = row[1]
+	var paint: String = row[13]
+	if model != _player_model:
+		_player.node.queue_free()
+		_player_model = model
+		_player_paint = paint
+		_player = _new_car(model, Color(paint), true)
+	elif paint != _player_paint:
+		_player_paint = paint
+		_player.node.get_meta("paint").albedo_color = Color(paint)
+
 func _part_cache(node: Node3D) -> Dictionary:
 	var parts := {}
 	var pending: Array[Node] = [node]
@@ -110,6 +131,8 @@ func _part_cache(node: Node3D) -> Dictionary:
 				if part is MeshInstance3D and group != "Wheel" and group != "FrontWheel":
 					var light := (part as MeshInstance3D).get_active_material(0).duplicate() as StandardMaterial3D
 					if light != null:
+						if not light.emission_enabled:
+							light.emission = light.albedo_color
 						(part as MeshInstance3D).set_surface_override_material(0, light)
 						parts[group].append([label, light])
 				else:
@@ -127,10 +150,12 @@ func _process(delta: float) -> void:
 	if not state is Dictionary or not state.has("car"):
 		return
 	_set_wet(state.wet)
+	_select_player(state.car)
 	_vehicle_pose(_player, state.car)
 	var player_node: Node3D = _player.node
 	player_node.visible = not state.interior
 	_interior.transform = player_node.transform
+	_interior.position.y += 0.18 if _player_model == "crossover" else 0.0
 	_interior.visible = state.interior
 	_move_traffic(state.vehicles)
 	_show_pedestrian(state.pedestrian, state.time)
@@ -144,14 +169,14 @@ func _process(delta: float) -> void:
 func _vehicle_pose(record: Dictionary, row: Array) -> void:
 	var node: Node3D = record.node
 	node.position = Vector3(row[2], row[3], row[4])
-	node.rotation = Vector3(row[6], row[5], 0.0)
+	node.rotation = Vector3(row[6], row[5], row[14] if row.size() > 14 else 0.0)
 	var parts: Dictionary = record.parts
 	_lamps(parts.get("Brake", []), 2.3 if row[8] else 0.36)
 	_lamps(parts.get("LeftSignal", []), 2.5 if row[9] else 0.02)
 	_lamps(parts.get("RightSignal", []), 2.5 if row[10] else 0.02)
 	_lamps(parts.get("Headlight", []), 1.45 if row[11] else 0.0)
 	for entry in parts.get("FrontWheel", []):
-		entry[1].rotation = Vector3(row[12], row[7] * 0.45, 0.0)
+		entry[1].rotation = Vector3(row[12], row[7], 0.0)
 	for entry in parts.get("Wheel", []):
 		entry[1].rotation.x = row[12]
 
@@ -167,10 +192,15 @@ func _move_traffic(vehicles: Array) -> void:
 		var id: String = row[0]
 		visible_ids[id] = true
 		if not _traffic.has(id):
-			var model := _instantiate(_models, row[1])
-			if model == null:
-				continue
-			_traffic[id] = _part_cache(model)
+			var template: String = row[1]
+			var sections := template.split("_", true, 1)
+			if sections.size() == 2 and not sections[0] in ["bus", "tram"]:
+				_traffic[id] = _new_car(sections[0], Color.from_string("#" + sections[1].lpad(6, "0"), Color.WHITE))
+			else:
+				var model := _instantiate(_models, template)
+				if model == null:
+					continue
+				_traffic[id] = _part_cache(model)
 		_vehicle_pose(_traffic[id], row)
 	for id in _traffic.keys():
 		if not visible_ids.has(id):

@@ -3,6 +3,7 @@ import { createWorld } from './city.mjs';
 import { perimeter } from './district.mjs';
 import roadPolygons from './road-polygons.mjs';
 import { createDrivingCoach } from './driving-coach.mjs';
+import { defaultVehicle, validPaint, vehicleById, vehicles } from './vehicles.mjs';
 import {
   advanceCar, episodeResult, makeEpisode, measure, nearAnchors, objective, signalLights, START, startCar, tickEpisode, toggleLights, trainingOrigin,
 } from './simulation.mjs';
@@ -27,6 +28,13 @@ const layout = `
         <button class="mode-button" data-action="catalog"><span class="mode-icon icon-target" aria-hidden="true"></span><span><strong>Отработка ситуаций</strong><small>Выберите правило и повторите манёвр</small></span></button>
         <button class="mode-button" data-action="stats"><span class="mode-icon icon-chart" aria-hidden="true"></span><span><strong>Моя статистика</strong><small>Прогресс, попытки и ошибки</small></span></button>
       </div>
+      <fieldset class="vehicle-setup">
+        <legend>Автомобиль</legend>
+        <div class="vehicle-options">
+          ${vehicles.map(({ id, label }) => `<label><input type="radio" name="vehicle-model" value="${id}"><span>${label}</span></label>`).join('')}
+          <label class="paint-option" for="vehicle-paint"><span>Цвет</span><input type="color" id="vehicle-paint" aria-label="Цвет кузова"></label>
+        </div>
+      </fieldset>
     </div>
   </main>
   <main id="catalog" class="screen screen-inner" hidden>
@@ -214,6 +222,26 @@ export async function mount(root, account, token) {
   let lastWarning;
   let wet = false;
   let engineProblem;
+  const garageKey = `pdd-game:garage:${account.userId}`;
+  let paintChoices = {};
+  let selectedVehicle = defaultVehicle;
+  try {
+    const saved = JSON.parse(localStorage.getItem(garageKey));
+    selectedVehicle = vehicleById(saved?.id) ?? defaultVehicle;
+    paintChoices = Object.fromEntries(vehicles.flatMap(({ id }) => validPaint(saved?.paint?.[id]) ? [[id, saved.paint[id]]] : []));
+  } catch { /* The garage still works in the current tab if storage is unavailable. */ }
+
+  function updateGarage() {
+    const paint = paintChoices[selectedVehicle.id] ?? selectedVehicle.color;
+    root.querySelector(`input[name="vehicle-model"][value="${selectedVehicle.id}"]`).checked = true;
+    elements['vehicle-paint'].value = paint;
+    world?.setVehicle(selectedVehicle, paint);
+  }
+
+  function saveGarage() {
+    updateGarage();
+    try { localStorage.setItem(garageKey, JSON.stringify({ id: selectedVehicle.id, paint: paintChoices })); } catch { /* Session-only choice. */ }
+  }
 
   elements['local-label'].hidden = !account.local;
   elements.school.hidden = account.local;
@@ -229,6 +257,17 @@ export async function mount(root, account, token) {
     engineProblem = error.message.includes('npm run build:godot') && account.local ? error.message : 'Не удалось запустить Godot. Для поездки нужен включённый WebGL 2.';
     notify(engineProblem, true);
   }
+  updateGarage();
+  root.querySelector('.vehicle-setup').addEventListener('change', ({ target }) => {
+    if (target.name === 'vehicle-model') {
+      selectedVehicle = vehicleById(target.value) ?? defaultVehicle;
+      saveGarage();
+    }
+  });
+  elements['vehicle-paint'].addEventListener('input', ({ target }) => {
+    paintChoices[selectedVehicle.id] = target.value;
+    saveGarage();
+  });
 
   function notify(message, keep = false) {
     clearTimeout(noticeTimeout);
@@ -395,7 +434,9 @@ export async function mount(root, account, token) {
       const history = progress.history.map((row) => {
         const scenario = getScenario(row.scenarioId);
         if (!scenario) return '';
-        return `<article class="history-row"><details><summary><strong>${scenario.title}</strong><span class="state ${row.outcome}">${outcomes[row.outcome]}</span><small>${row.format === 'decision' ? 'Разбор решения' : modeLabels[row.mode]} · ${date.format(new Date(row.completedAt))}</small></summary>
+        const vehicle = row.format === 'decision' ? '' : vehicleById(row.vehicleId)?.label;
+        const context = [row.format === 'decision' ? 'Разбор решения' : modeLabels[row.mode], vehicle, date.format(new Date(row.completedAt))].filter(Boolean).join(' · ');
+        return `<article class="history-row"><details><summary><strong>${scenario.title}</strong><span class="state ${row.outcome}">${outcomes[row.outcome]}</span><small>${context}</small></summary>
           ${row.rules.length ? `<ul class="rule-results">${resultsMarkup(row.rules)}</ul>` : '<p>Попытка без оценки.</p>'}</details>
           ${row.outcome === 'failed' ? `<button class="button button-dark" data-action="practice" data-scenario="${row.scenarioId}" data-seed="${row.seed}">Отработать</button>` : ''}</article>`;
       }).join('');
@@ -430,27 +471,30 @@ export async function mount(root, account, token) {
     }
     busy = true;
     const previousDrive = drive;
+    const choice = selectedVehicle;
+    const paint = paintChoices[choice.id] ?? choice.color;
     try {
       await flush();
       const progress = await request('progress');
-      const newDrive = await request('drives', 'POST', { mode });
+      const newDrive = await request('drives', 'POST', { mode, vehicleId: choice.id });
       latest = progress.attempts;
       drive = newDrive;
       if (mode === 'scenario_practice') {
         const origin = trainingOrigin(scenarioId);
         episode = await createEpisode(scenarioId, origin, variantSeed);
         practice = { scenarioId, seed: variantSeed };
-        car = startCar(origin, selected.startDistance ?? 33, selected.startSide, scenarioId !== 'running-lights');
+        car = startCar(origin, selected.startDistance ?? 33, selected.startSide, scenarioId !== 'running-lights', choice);
         car.speed = episode.variant.startSpeed ?? 0;
         wet = Boolean(episode.variant.wet);
         world.setPracticeScenario(scenarioId, episode.variant);
       } else {
         episode = null;
         practice = null;
-        car = startCar(START, 30);
+        car = startCar(START, 30, undefined, true, choice);
         wet = false;
         world.setPracticeScenario();
       }
+      car.paint = paint;
       coach = createDrivingCoach();
       lastWarning = null;
       elements['driving-warning'].hidden = true;

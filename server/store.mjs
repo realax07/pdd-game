@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { CATALOG_VERSION, CITY, VEHICLE, SOURCE_REVISION, describeResult, getScenario, variantOf } from '../game/catalog.mjs';
 
-const contentRevisions = { 1: SOURCE_REVISION, 2: SOURCE_REVISION, 3: SOURCE_REVISION, 4: SOURCE_REVISION };
+const contentRevisions = { 1: SOURCE_REVISION, 2: SOURCE_REVISION, 3: SOURCE_REVISION, 4: SOURCE_REVISION, 5: SOURCE_REVISION };
 
 const isoNow = () => new Date().toISOString();
 
@@ -119,10 +119,10 @@ export function openStore(path) {
       insertSession.run(id, userId, token, expires);
       return id;
     },
-    startDrive(userId, mode) {
+    startDrive(userId, mode, vehicleId = VEHICLE) {
       const id = randomUUID();
-      insertDrive.run(id, userId, mode, CITY, VEHICLE, isoNow());
-      return { id, mode, cityId: CITY, vehicleId: VEHICLE };
+      insertDrive.run(id, userId, mode, CITY, vehicleId, isoNow());
+      return { id, mode, cityId: CITY, vehicleId };
     },
     assign(userId, { driveId, scenarioId, seed, origin }) {
       const drive = driveById.get(driveId, userId);

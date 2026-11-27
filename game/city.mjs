@@ -4,6 +4,7 @@ import { advanceTraffic, createTraffic, mergeIntoTraffic, scriptedTraffic } from
 import { officerPhase } from './priority-driving.mjs';
 import { footprint, footprintsOverlap } from './vehicle-collision.mjs';
 import { sceneryTemplate, vehicleTemplate } from './scene-layout.mjs';
+import { defaultVehicle } from './vehicles.mjs';
 
 async function startGodot(canvas) {
   const configuration = await fetch(new URL('./godot/export.json', import.meta.url));
@@ -52,6 +53,8 @@ export async function createWorld(canvas) {
   let previousEpisode;
   let previousWidth;
   let previousHeight;
+  let vehicle = defaultVehicle;
+  let paint = defaultVehicle.color;
   let renderScale = Math.min(devicePixelRatio, 1.25);
   let sampleStart = 0;
   let sampleFrames = 0;
@@ -137,13 +140,18 @@ export async function createWorld(canvas) {
     const spin = ((wheels.get(id) ?? 0) + (pose.speed ?? 0) * dt / 0.34) % (2 * Math.PI);
     wheels.set(id, spin);
     return [id, template, pose.x, (pose.y ?? surfaceAt(pose).y) + 0.02, pose.z, pose.yaw,
-      pose.pitch ?? 0, pose.steer ?? 0, Number(Boolean(pose.brake)), Number(lamp.left), Number(lamp.right),
-      Number(pose.lowBeam !== false), spin];
+      pose.pitch ?? 0, pose.wheelAngle ?? (pose.steer ?? 0) * 0.45, Number(Boolean(pose.brake)), Number(lamp.left), Number(lamp.right),
+      Number(pose.lowBeam !== false), spin, pose.paint, pose.roll ?? 0];
   }
 
   function draw(player, episode, view, time, braking = false, dt = 0) {
     prepareScenery(episode, time);
     const actor = episode && episodeActor(episode);
+    if (episode?.scenario.id === 'crossing-occlusion' && !staticVehicle) {
+      const stopped = { id: 'crossing-vehicle', ...project(episode.origin, 5.23, -5.8), yaw: episode.origin.yaw,
+        model: 'crossover', color: 0x58728a, length: 4.76, width: 1.99, brake: true };
+      if (spawnIsClear(stopped, player)) staticVehicle = stopped;
+    }
     if (actor && ['tram', 'circle-car', 'barrier'].includes(actor.kind)) {
       const model = actor.kind === 'tram' ? 'tram' : 'hatch';
       const next = { ...episodeVehicle(episode, actor), model, color: 0xb85448, brake: episode.actorBraking };
@@ -154,7 +162,7 @@ export async function createWorld(canvas) {
       .map((pose) => vehicleRow(pose, time, dt, pose.kind === 'barrier' ? 'RoadBarrier' : vehicleTemplate(pose.model, pose.color)));
     const menu = !player;
     const pose = player ?? hero;
-    const car = vehicleRow({ ...pose, brake: braking }, time, dt, 'Player', 'player');
+    const car = vehicleRow({ ...pose, paint: pose.paint ?? paint, brake: braking }, time, dt, pose.vehicle?.model ?? vehicle.model, 'player');
     const interior = !menu && view !== 'chase';
     let eye;
     let target;
@@ -169,8 +177,9 @@ export async function createWorld(canvas) {
       eye = project(pose, -0.31, 0.06);
       const yaw = pose.yaw + (view === 'left' ? 1.15 : view === 'right' ? -1.15 : 0);
       target = project({ ...eye, yaw }, 0, 16);
-      eyeY = car[3] + 1.39;
-      targetY = car[3] + 1.36;
+      const height = car[1] === 'crossover' ? 1.59 : 1.39;
+      eyeY = car[3] + height;
+      targetY = car[3] + height - 0.03;
     } else {
       eye = project(pose, 0, -8.5);
       target = project(pose, 0, 11);
@@ -207,6 +216,7 @@ export async function createWorld(canvas) {
 
   return {
     draw, setPracticeScenario,
+    setVehicle(next, color) { vehicle = next; paint = color; },
     motion(state) {
       bridge.motion(JSON.stringify(state));
       return JSON.parse(bridge.motionResult);
