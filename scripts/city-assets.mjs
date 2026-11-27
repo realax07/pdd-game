@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { alongPath, blocks, parks, perimeter, roadDistance, roadHeight, roundaboutOrigin, sidewalkHeight, streets, surfaceAt, waterfront } from '../game/district.mjs';
 import { project } from '../game/simulation.mjs';
 import { roundaboutLayout } from '../game/priority-driving.mjs';
+import { controlledCrossingLine } from '../game/crossing-driving.mjs';
 import { markingStrip, roadMarkings } from '../game/road-markings.mjs';
 import { buildRoadPolygons } from '../server/road-geometry.mjs';
 
@@ -921,7 +922,7 @@ function junctionBox(parent, origin) {
   }
 }
 
-function railway(parent, origin) {
+function railway(parent, origin, controlled) {
   const frame = new THREE.Group();
   frame.position.set(origin.x, 0.02, origin.z);
   frame.rotation.y = origin.yaw;
@@ -936,7 +937,6 @@ function railway(parent, origin) {
   for (const direction of [-1, 1]) {
     const x = -direction * 7.65;
     const z = -direction * 5.35;
-    box(frame, 0.33, 1.14, 0.34, x, 0.57, z, 0xb24d43);
     box(frame, 0.08, 2.67, 0.082, x, 1.37, z - direction * 1.02, silver);
     const cross = new THREE.Group();
     cross.position.set(x, 2.41, z - direction * 1.02);
@@ -945,6 +945,8 @@ function railway(parent, origin) {
       box(cross, 0.84, 0.09, 0.054, 0, 0, 0.002 * direction, 0xf2efe4).rotation.z = rotation;
     }
     frame.add(cross);
+    if (!controlled) continue;
+    box(frame, 0.33, 1.14, 0.34, x, 0.57, z, 0xb24d43);
     box(frame, 0.68, 0.41, 0.19, x, 1.82, z - direction * 1.04, 0x292824);
     for (const dx of [-0.16, 0.16]) {
       const lens = new THREE.Mesh(new THREE.SphereGeometry(0.092, 11, 9), lamp(0xf45541, 0xff3e25, 2));
@@ -996,6 +998,13 @@ export function makeActorTemplates() {
   const pedestrian = human();
   pedestrian.name = 'Pedestrian';
   pedestrian.userData.limbs.forEach((limb, i) => { limb.name = 'Leg' + i; });
+  const cane = new THREE.Group();
+  cane.name = 'WhiteCane';
+  cane.position.set(-0.226, 0.94, 0.045);
+  cane.rotation.x = -0.71;
+  box(cane, 0.042, 1.16, 0.042, 0, -0.58, 0, 0xf8f8f2);
+  box(cane, 0.043, 0.119, 0.043, 0, -1.109, 0, 0xcb3b3d);
+  pedestrian.add(cane);
   return [interior, pedestrian];
 }
 
@@ -1015,6 +1024,10 @@ export function makeScenery(scenario, variant) {
     exitBulbs = trafficSignal(ephemeral, origin, 7.65, true);
     markStop(ephemeral, origin, 7.6);
   }
+  if (scenario.id === 'pedestrian-green') {
+    bulbs = trafficSignal(ephemeral, origin, controlledCrossingLine);
+    markStop(ephemeral, origin, controlledCrossingLine);
+  }
   if (scenario.id === 'traffic-officer') {
     const officer = officerModel();
     officer.name = 'Officer';
@@ -1033,9 +1046,10 @@ export function makeScenery(scenario, variant) {
   }
   if (scenario.id === 'mandatory-right') roadSign(ephemeral, origin, 7.9, -9.1, 'right');
   if (scenario.id === 'blocked-junction') junctionBox(ephemeral, origin);
-  if (scenario.id === 'rail-crossing') {
-    crossingEquipment = railway(ephemeral, origin);
-    markStop(ephemeral, origin, -9);
+  if (['rail-crossing', 'unbarred-rail'].includes(scenario.id)) {
+    const controlled = scenario.id === 'rail-crossing';
+    crossingEquipment = railway(ephemeral, origin, controlled);
+    if (controlled) markStop(ephemeral, origin, -9);
   }
   if (scenario.id === 'speed') {
     roadSign(ephemeral, origin, 7.8, -18, 'speed', variant.speedLimit);
@@ -1049,11 +1063,11 @@ export function makeScenery(scenario, variant) {
     roadSign(ephemeral, origin, 7.8, -15, variant.stopSign);
     roadSign(ephemeral, origin, 7.8, 9, 'end');
   }
-  if (scenario.id === 'residential-speed') {
+  if (['residential-speed', 'residential-pedestrian'].includes(scenario.id)) {
     roadSign(ephemeral, origin, 7.8, -18, 'residential');
     roadSign(ephemeral, origin, 7.8, 18, 'residential-end');
   }
-  if (['pedestrian', 'crossing-occlusion', 'parking-crossing'].includes(scenario.id)) {
+  if (['pedestrian', 'crossing-occlusion', 'parking-crossing', 'pedestrian-green', 'crosswalk-queue'].includes(scenario.id)) {
     roadSign(ephemeral, origin, 7.8, -2.45, 'crossing');
     crossing(ephemeral, origin);
   }

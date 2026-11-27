@@ -1,6 +1,7 @@
 import { advancedDriving } from './advanced-driving.mjs';
 import { priorityDriving } from './priority-driving.mjs';
 import { safetyDriving } from './safety-rules.mjs';
+import { crossingDriving } from './crossing-driving.mjs';
 import { decisionScenarios } from './decisions.mjs';
 import { paths, references } from './rule-sources.mjs';
 import { markingReferences } from './markings.mjs';
@@ -9,7 +10,7 @@ import { defaultVehicle } from './vehicles.mjs';
 export const CITY = 'first-city';
 export const VEHICLE = defaultVehicle.id;
 export const MODES = ['free_drive', 'scenario_practice'];
-export const CATALOG_VERSION = 5;
+export const CATALOG_VERSION = 6;
 export const SOURCE_REVISION = '4e9cb985dfe035a589e41c60d6af93359561849f';
 export const SOURCE = `https://github.com/realax07/auto-school/tree/${SOURCE_REVISION}/content/pdd/pravila`;
 
@@ -61,7 +62,7 @@ const originalDriving = [
   },
 ];
 
-export const drivingScenarios = [...originalDriving, ...advancedDriving, ...priorityDriving, ...safetyDriving];
+export const drivingScenarios = [...originalDriving, ...advancedDriving, ...priorityDriving, ...safetyDriving, ...crossingDriving];
 export const scenarios = [...drivingScenarios, ...decisionScenarios];
 const catalog = new Map(scenarios.map((scenario) => [scenario.id, scenario]));
 
@@ -92,6 +93,10 @@ export function variantOf(id, seed) {
     ...(id === 'emergency-stop' ? { wet: Boolean(preset % 2), startSpeed: 12.5 } : {}),
     ...(id === 'yellow-signal' ? { startSpeed: preset % 2 ? 13.1 : 8.9 } : {}),
     ...(id === 'smooth-slowdown' ? { startSpeed: 11.1 } : {}),
+    ...(id === 'pedestrian-green' ? { crossingGreenAt: 4.3 + preset * 0.19, walkingSpeed: 1.23 + preset * 0.06 } : {}),
+    ...(id === 'white-cane' ? { walkingSpeed: 1.25 + preset * 0.075 } : {}),
+    ...(id === 'crosswalk-queue' ? { queueRelease: 7.5 + preset * 0.65 } : {}),
+    ...(id === 'unbarred-rail' ? { trainSpeed: 9 + preset * 0.65 } : {}),
   };
 }
 

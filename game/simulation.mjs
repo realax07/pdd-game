@@ -4,6 +4,7 @@ import { evaluateAdvanced } from './advanced-driving.mjs';
 import { busActor, circleActor, finishingGreenAt, progressPriority } from './priority-driving.mjs';
 import { footprint, movingFootprintsOverlap } from './vehicle-collision.mjs';
 import { barrierAt, evaluateSafety, normalStoppingDistance, yellowSignal } from './safety-rules.mjs';
+import { crossingActor, crossingSignal, evaluateCrossing } from './crossing-driving.mjs';
 import { defaultVehicle } from './vehicles.mjs';
 
 export const START = start;
@@ -128,7 +129,7 @@ export function nearAnchors(car) {
 
 export function trainingOrigin(id) {
   if (id === 'roundabout-drive') return roundaboutOrigin;
-  if (id === 'rail-crossing') return { x: 0, z: 96, yaw: 0 };
+  if (id === 'rail-crossing' || id === 'unbarred-rail') return { x: 0, z: 96, yaw: 0 };
   if (id === 'tram-priority-drive') return { x: 0, z: 0, yaw: 0 };
   return getScenario(id).location === 'junction' ? START : trainingStreet;
 }
@@ -144,6 +145,7 @@ export function makeEpisode({ id, scenarioId, origin, seed }) {
 
 export function episodeSignal(episode) {
   if (episode.scenario.id === 'yellow-signal') return yellowSignal(episode);
+  if (episode.scenario.id === 'pedestrian-green') return crossingSignal(episode);
   if (['left', 'blocked-junction', 'traffic-officer', 'tram-priority-drive', 'second-light'].includes(episode.scenario.id)) return 'green';
   if (episode.scenario.id === 'finishing-green') return episode.seconds < finishingGreenAt ? 'red' : 'green';
   if (episode.scenario.id === 'flashing-junction') return 'flashing-yellow';
@@ -202,7 +204,7 @@ export function episodeActor(episode, t = episode.actorSeconds ?? episode.second
     case 'start-from-curb':
       return { side: 1.8, along: -46 + move * 1.25, yaw: episode.origin.yaw, kind: 'car' };
     default:
-      return null;
+      return crossingActor(episode, t);
   }
 }
 
@@ -325,7 +327,8 @@ export function tickEpisode(episode, car, dt, traffic) {
           && clearance < normalStoppingDistance(closing, car.vehicle?.brake) + 1.5;
       });
       const state = { along, side, front, kph, actor, forward, followsLane, car, dt, fail, finish, vehicleBlocked, emergencyNeeded };
-      const advanced = evaluateAdvanced(episode, state) ?? progressPriority(episode, state) ?? evaluateSafety(episode, state);
+      const advanced = evaluateAdvanced(episode, state) ?? progressPriority(episode, state)
+        ?? evaluateSafety(episode, state) ?? evaluateCrossing(episode, state);
       if (advanced) return advanced;
       if (scenario.layout === 'roundabout') return null;
     }

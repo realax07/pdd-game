@@ -1,0 +1,128 @@
+export const crossingDriving = [
+  {
+    id: 'pedestrian-green', title: 'Пешеход заканчивает переход на ваш зелёный', category: 'Пешеходы', location: 'street',
+    rules: ['6.2', '14.3'],
+    instruction: 'Остановитесь на красный. Когда включится зелёный, дайте пешеходу закончить переход и только затем продолжайте.',
+    pass: 'Вы дождались разрешающего сигнала и дали пешеходу закончить переход на вашей стороне дороги.',
+    failures: {
+      signal: ['Вы пересекли стоп-линию на красный.', ['6.2']],
+      pedestrian: ['Зелёный для машин уже включился, но пешеход ещё не закончил переход на вашей стороне дороги.', ['14.3']],
+    },
+  },
+  {
+    id: 'crosswalk-queue', title: 'Затор сразу за «зеброй»', category: 'Пешеходы', location: 'street',
+    rules: ['14.4'],
+    instruction: 'Оставайтесь в левой попутной полосе. Подождите перед «зеброй», пока за ней освободится место для всей машины.',
+    pass: 'Вы дождались места за переходом и проехали «зебру» целиком.',
+    fail: 'За переходом не хватало места для всей машины. Такой въезд перекрывает «зебру».',
+  },
+  {
+    id: 'white-cane', title: 'Пешеход с белой тростью', category: 'Пешеходы', location: 'street',
+    rules: ['14.5'],
+    instruction: 'Пешеход подаёт сигнал белой тростью. Пропустите его, даже если в этом месте нет «зебры».',
+    pass: 'Вы пропустили пешехода с белой тростью вне обозначенного перехода.',
+    fail: 'Пешеход с белой тростью имеет преимущество и вне обозначенного перехода.',
+  },
+  {
+    id: 'residential-pedestrian', title: 'Пешеход на проезжей части в жилой зоне', category: 'Пешеходы', location: 'street', practiceOnly: true,
+    rules: ['10.2', '17.1'],
+    instruction: 'В жилой зоне снизьте скорость до 20 км/ч. Уступите пешеходу, идущему по проезжей части.',
+    pass: 'Вы соблюдали ограничение жилой зоны и дали пешеходу освободить вашу траекторию.',
+    failures: {
+      speed: ['В жилой зоне допустимая скорость — 20 км/ч.', ['10.2']],
+      pedestrian: ['Пешеходы в жилой зоне имеют преимущество и на проезжей части.', ['17.1']],
+    },
+  },
+  {
+    id: 'unbarred-rail', title: 'Поезд на переезде без шлагбаума', category: 'Железнодорожные переезды', location: 'street', practiceOnly: true,
+    rules: ['15.3', '15.4', 'sign:1.3.1'],
+    instruction: 'К переезду приближается поезд. Здесь нет шлагбаума, светофора, знака STOP и стоп-линии. Остановитесь не ближе 10 м до ближайшего рельса.',
+    pass: 'Вы проехали, когда путь был свободен. Пока проезд запрещён, нужно остановиться не ближе 10 м до ближайшего рельса.',
+    failures: {
+      approach: ['При запрете проезда и отсутствии стоп-линии, знака STOP, светофора и шлагбаума остановитесь не ближе 10 м до ближайшего рельса.', ['15.4']],
+      tracks: ['При приближении поезда выезд на переезд запрещён.', ['15.3']],
+    },
+  },
+];
+
+export const zebraEdge = 1.7;
+export const controlledCrossingLine = -5.6;
+export const unbarredStop = -10.74;
+
+export function crossingSignal(episode) {
+  return episode.seconds < episode.variant.crossingGreenAt ? 'red' : 'green';
+}
+
+export function unbarredRail(episode) {
+  const trainSide = 43 - Math.max(0, episode.seconds - 0.5) * episode.variant.trainSpeed;
+  return { trainSide, closed: trainSide > -23 };
+}
+
+export function crossingActor(episode, time) {
+  const { id } = episode.scenario;
+  const yaw = episode.origin.yaw;
+  if (id === 'crosswalk-queue') {
+    const afterRelease = Math.max(0, time - episode.variant.queueRelease);
+    const speed = Math.min(6.4, afterRelease * 2.4);
+    const distance = afterRelease <= 2.67 ? 1.2 * afterRelease ** 2 : 1.2 * 2.67 ** 2 + 6.4 * (afterRelease - 2.67);
+    return { side: 1.83, along: 5.7 + distance, yaw, kind: 'car', speed, length: 4.76, width: 1.99 };
+  }
+  if (id === 'residential-pedestrian') {
+    const walking = Math.max(0, time - 0.25);
+    const side = Math.min(8.8, 1.8 + Math.max(0, walking - 3.6) * 1.45);
+    return { side, along: -1.8 + Math.min(3.6, walking) * 1.25, yaw: walking < 3.6 ? yaw : yaw - Math.PI / 2,
+      kind: 'person', walking: walking > 0 && side < 8.8 };
+  }
+  if (id === 'pedestrian-green' || id === 'white-cane') {
+    const cane = id === 'white-cane';
+    const walking = Math.max(0, time - (cane ? 1.45 : 0.7));
+    const side = Math.max(-8.8, 8.4 - walking * episode.variant.walkingSpeed);
+    return { side, along: 0, yaw: yaw + Math.PI / 2, kind: 'person', cane, walking: walking > 0 && side > -8.8 };
+  }
+  return null;
+}
+
+export function queueBlocksCrossing(actor, vehicleLength = 4.64) {
+  return actor.along - actor.length / 2 - zebraEdge < vehicleLength + 0.3;
+}
+
+export function evaluateCrossing(episode, { along, side, front, kph, car, actor, forward, fail, finish }) {
+  const id = episode.scenario.id;
+  const inLane = side > 0 && side < 7.3;
+  const rear = along - (car.length ?? 4.4) / 2;
+  const approachingPedestrian = (halfLength) => forward && front >= actor.along - halfLength && rear < actor.along + halfLength;
+  switch (id) {
+    case 'pedestrian-green':
+      if (inLane && !episode.committed && front >= controlledCrossingLine && forward) {
+        episode.committed = true;
+        if (crossingSignal(episode) === 'red') fail('signal');
+      }
+      if (inLane && approachingPedestrian(zebraEdge) && actor.side <= 7.55 && actor.side > -0.85) fail('pedestrian');
+      if (episode.committed && inLane && rear >= zebraEdge) return finish();
+      break;
+    case 'crosswalk-queue':
+      if (!episode.committed && side > 0 && side < 3.54 && front >= -zebraEdge && forward) {
+        episode.committed = true;
+        if (queueBlocksCrossing(actor, car.length)) fail();
+      }
+      if (episode.committed && side > 0 && side < 3.54 && rear >= zebraEdge) return finish();
+      break;
+    case 'white-cane':
+      if (inLane && approachingPedestrian(1.2) && actor.side > side - 1.45) fail();
+      if (inLane && rear >= 2) return finish();
+      break;
+    case 'residential-pedestrian':
+      if (front >= -18 && rear < 18 && kph > 20.5) fail('speed');
+      if (inLane && approachingPedestrian(1.8) && Math.abs(actor.side - side) < 1.62) fail('pedestrian');
+      if (inLane && rear >= 18) return finish();
+      break;
+    case 'unbarred-rail':
+      if (inLane && unbarredRail(episode).closed) {
+        if (front > unbarredStop + 1e-6) fail('approach');
+        if (front >= -1.65) fail('tracks');
+      }
+      if (inLane && rear >= 3) return finish();
+      break;
+  }
+  return null;
+}

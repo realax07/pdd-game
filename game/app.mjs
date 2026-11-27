@@ -524,7 +524,8 @@ export async function mount(root, account, token) {
     if (!Object.keys(anchors).length) return;
     const candidates = drivingScenarios.filter((scenario) => {
       const anchor = anchors[scenario.location];
-      return !scenario.practiceOnly && anchor && (scenario.id !== 'lane' || measure(anchor, car).side < 3.5);
+      return !scenario.practiceOnly && anchor
+        && (!['lane', 'crosswalk-queue'].includes(scenario.id) || measure(anchor, car).side < 3.5);
     }).map(({ id }) => id);
     if (!candidates.length) return;
     const id = chooseScenario(candidates, latest, recent);

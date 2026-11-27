@@ -5,6 +5,7 @@ import { officerPhase } from './priority-driving.mjs';
 import { footprint, footprintsOverlap } from './vehicle-collision.mjs';
 import { sceneryTemplate, vehicleTemplate } from './scene-layout.mjs';
 import { defaultVehicle } from './vehicles.mjs';
+import { controlledCrossingLine, unbarredRail, unbarredStop, zebraEdge } from './crossing-driving.mjs';
 
 async function startGodot(canvas) {
   const configuration = await fetch(new URL('./godot/export.json', import.meta.url));
@@ -48,6 +49,7 @@ export async function createWorld(canvas) {
   let circlePractice = false;
   let wet = false;
   let staticVehicle = null;
+  let train = null;
   let scripted = null;
   let mergedEpisode = null;
   let previousEpisode;
@@ -81,11 +83,14 @@ export async function createWorld(canvas) {
       if (active.readyToMerge) release();
     }
     const visibleFleet = circlePractice ? fleet.filter(isActive) : fleet;
-    const obstacles = [player, scripted, staticVehicle].filter(Boolean);
+    const obstacles = [player, scripted, staticVehicle, train].filter(Boolean);
     const kind = episode?.scenario.id;
     const stoppage = ['signal', 'finishing-green', 'yellow-signal'].includes(kind) && ['red', 'yellow'].includes(episodeSignal(episode))
       || kind === 'traffic-officer' && officerPhase(episode.seconds) !== 'side';
-    const stopLine = stoppage ? -6.8 : kind === 'second-light' && episode.seconds < episode.variant.redSeconds ? 9.1 : null;
+    let stopLine = stoppage ? -6.8 : kind === 'second-light' && episode.seconds < episode.variant.redSeconds ? 9.1 : null;
+    if (kind === 'pedestrian-green' && (episodeSignal(episode) === 'red' || episodeActor(episode).side > -0.85)) stopLine = controlledCrossingLine + 1.5;
+    if (kind === 'white-cane' && episodeActor(episode).side > -0.85) stopLine = -zebraEdge + 1.5;
+    if (kind === 'unbarred-rail' && unbarredRail(episode).closed) stopLine = unbarredStop + 1.5;
     if (stopLine !== null) {
       for (const lane of [1.83, 5.25]) {
         obstacles.push({ ...project(episode.origin, lane, stopLine), yaw: episode.origin.yaw, speed: 0, length: 1.5 });
@@ -109,7 +114,7 @@ export async function createWorld(canvas) {
       if (previousEpisode && previousEpisode.scenario.id !== 'roundabout-drive') {
         const { origin } = previousEpisode;
         const previous = markers.get(`${origin.x}:${origin.z}`);
-        if (previous) previous.state = {};
+        if (previous) previous.state = previousEpisode.scenario.id === 'pedestrian-green' ? { signal: 2 } : {};
       }
       previousEpisode = episode;
     }
@@ -124,6 +129,7 @@ export async function createWorld(canvas) {
     };
     if (scenario.id === 'traffic-officer') state.officer = officerPhase(seconds);
     if (scenario.id === 'rail-crossing') state.rail = { ...railState(episode), flash: Math.floor(time * 3.6) % 2 };
+    if (scenario.id === 'unbarred-rail') state.rail = unbarredRail(episode);
     markers.set(key, { key, template, x: origin.x, z: origin.z, yaw: origin.yaw, state });
   }
 
@@ -131,6 +137,7 @@ export async function createWorld(canvas) {
     circlePractice = id === 'roundabout-drive';
     wet = Boolean(variant?.wet);
     staticVehicle = null;
+    train = null;
     markers.clear();
     previousEpisode = null;
   }
@@ -147,6 +154,11 @@ export async function createWorld(canvas) {
   function draw(player, episode, view, time, braking = false, dt = 0) {
     prepareScenery(episode, time);
     const actor = episode && episodeActor(episode);
+    const rail = episode?.scenario.id === 'unbarred-rail' ? unbarredRail(episode) : null;
+    train = rail && rail.trainSide > -62 ? {
+      ...project(episode.origin, rail.trainSide + 4.45, 0), yaw: episode.origin.yaw + Math.PI / 2,
+      length: 17.4, width: 2.75, speed: episode.variant.trainSpeed,
+    } : null;
     if (episode?.scenario.id === 'crossing-occlusion' && !staticVehicle) {
       const stopped = { id: 'crossing-vehicle', ...project(episode.origin, 5.23, -5.8), yaw: episode.origin.yaw,
         model: 'crossover', color: 0x58728a, length: 4.76, width: 1.99, brake: true };
@@ -186,10 +198,12 @@ export async function createWorld(canvas) {
       eyeY = car[3] + 4.77;
       targetY = 0.98;
     }
-    const pedestrian = actor?.kind === 'person' ? {
-      ...project(episode.origin, actor.side, actor.along), yaw: actor.yaw,
-      walking: episode.seconds > 0.1 && actor.side > -8.79,
-    } : null;
+    let pedestrian = null;
+    if (actor?.kind === 'person') {
+      const point = project(episode.origin, actor.side, actor.along);
+      pedestrian = { ...point, y: surfaceAt(point).y, yaw: actor.yaw, cane: Boolean(actor.cane),
+        walking: actor.walking ?? (episode.seconds > 0.1 && actor.side > -8.79) };
+    }
     if (player && dt > 0 && document.visibilityState === 'visible') {
       sampleStart ||= time;
       sampleFrames++;
@@ -221,6 +235,6 @@ export async function createWorld(canvas) {
       bridge.motion(JSON.stringify(state));
       return JSON.parse(bridge.motionResult);
     },
-    vehicles: () => [...fleet.filter(isActive), ...[scripted, staticVehicle].filter(Boolean)],
+    vehicles: () => [...fleet.filter(isActive), ...[scripted, staticVehicle, train].filter(Boolean)],
   };
 }

@@ -20,6 +20,7 @@ var _player_model := "sedan"
 var _player_paint := "#269487"
 var _interior: Node3D
 var _pedestrian: Node3D
+var _white_cane: Node3D
 var _legs: Array[Node3D] = []
 var _traffic := {}
 var _markers := {}
@@ -44,6 +45,8 @@ func _ready() -> void:
 	_player = _new_car(_player_model, Color(_player_paint), true)
 	_interior = _instantiate(_models, "Interior")
 	_pedestrian = _instantiate(_models, "Pedestrian")
+	_white_cane = _pedestrian.find_child("WhiteCane", true, false)
+	_white_cane.hide()
 	for i in 2:
 		_legs.append(_pedestrian.find_child("Leg" + str(i), true, false))
 	_interior.hide()
@@ -210,8 +213,9 @@ func _move_traffic(vehicles: Array) -> void:
 func _show_pedestrian(pose: Variant, time: float) -> void:
 	_pedestrian.visible = pose is Dictionary
 	if _pedestrian.visible:
-		_pedestrian.position = Vector3(pose.x, 0.045, pose.z)
+		_pedestrian.position = Vector3(pose.x, pose.y, pose.z)
 		_pedestrian.rotation.y = pose.yaw
+		_white_cane.visible = pose.cane
 		for i in _legs.size():
 			_legs[i].rotation.x = sin(time * 10.0 + i * PI) * 0.45 if pose.walking else 0.0
 
