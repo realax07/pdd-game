@@ -585,7 +585,9 @@ export async function mount(root, account, token) {
   }
 
   function controls() {
-    openDialog('controls', `<h2>Управление</h2><dl class="controls-list"><dt>Газ</dt><dd><kbd>W</kbd> <kbd>↑</kbd></dd><dt>Руль</dt><dd><kbd>A</kbd> <kbd>D</kbd> <kbd>←</kbd> <kbd>→</kbd></dd><dt>Рабочий тормоз</dt><dd><kbd>Пробел</kbd></dd><dt>Экстренный тормоз</dt><dd><kbd>B</kbd></dd><dt>Ручник</dt><dd><kbd>V</kbd></dd><dt>Тормоз / задний ход</dt><dd><kbd>S</kbd> <kbd>↓</kbd></dd><dt>Поворотники</dt><dd><kbd>Q</kbd> <kbd>E</kbd></dd><dt>Аварийная сигнализация</dt><dd><kbd>H</kbd></dd><dt>Ближний свет</dt><dd><kbd>L</kbd></dd><dt>Камера</dt><dd><kbd>C</kbd></dd><dt>Посмотреть в стороны</dt><dd><kbd>Z</kbd> <kbd>X</kbd></dd></dl><div class="dialog-actions">${primary('resume', 'К поездке')}</div>`);
+    openDialog('controls', `<h2>Управление</h2><dl class="controls-list"><dt>Газ</dt><dd><kbd>W</kbd> <kbd>↑</kbd></dd><dt>Руль</dt><dd><kbd>A</kbd> <kbd>D</kbd> <kbd>←</kbd> <kbd>→</kbd></dd><dt>Рабочий тормоз</dt><dd><kbd>Пробел</kbd></dd><dt>Экстренный тормоз</dt><dd><kbd>B</kbd></dd><dt>Ручник</dt><dd><kbd>V</kbd></dd><dt>Тормоз / задний ход</dt><dd><kbd>S</kbd> <kbd>↓</kbd></dd><dt>Поворотники</dt><dd><kbd>Q</kbd> <kbd>E</kbd></dd><dt>Аварийная сигнализация</dt><dd><kbd>H</kbd></dd><dt>Ближний свет</dt><dd><kbd>L</kbd></dd><dt>Камера</dt><dd><kbd>C</kbd></dd><dt>Посмотреть в стороны</dt><dd><kbd>Z</kbd> <kbd>X</kbd></dd></dl>
+      <p><small>Модели машин адаптированы из <a href="https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5" target="_blank" rel="noopener noreferrer">Generic Passenger Car Pack</a> от Comrade1280 (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>).</small></p>
+      <div class="dialog-actions">${primary('resume', 'К поездке')}</div>`);
   }
 
   function endRide() {

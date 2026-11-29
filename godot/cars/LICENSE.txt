@@ -1,26 +1,13 @@
-Car Kit (3.1)
+Generic passenger car pack by Comrade1280
+Author: https://sketchfab.com/comrade1280
+Original source: https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
+License: Creative Commons Attribution 4.0 International
+License text: https://creativecommons.org/licenses/by/4.0/legalcode
 
-	Created/distributed by Kenney (www.kenney.nl)
-	Creation date: 02-04-2026 14:03
+Sedan, hatchback, and SUV were obtained from the CC BY 4.0 release
+maintained by TUM-VT:
+https://github.com/TUM-VT/Sumonity-PassengerCars/tree/92be5975162ff9348c96d76dd6077321dce013dc
 
-			------------------------------
-
-	License: (Creative Commons Zero, CC0)
-	http://creativecommons.org/publicdomain/zero/1.0/
-
-	You can use this content for personal, educational, and commercial purposes.
-
-	Support by crediting 'Kenney' or 'www.kenney.nl' (this is not a requirement)
-
-			------------------------------
-
-	• Website : www.kenney.nl
-	• Donate  : www.kenney.nl/donate
-
-	• Patreon : patreon.com/kenney
-
-	Follow on social media for updates:
-
-	• Twitter:	 twitter.com/KenneyNL
-	• BlueSky:	 kenney.bsky.social
-	• Instagram: instagram.com/kenney_nl
+Changes for PDD Game: converted from FBX to glTF/GLB, adjusted dimensions and
+wheel pivots, split lamp meshes for animation, resized textures, and adapted
+the body textures and materials for selectable paint.

@@ -119,7 +119,7 @@ func _select_player(row: Array) -> void:
 		_player = _new_car(model, Color(paint))
 	elif paint != _player_paint:
 		_player_paint = paint
-		_player.node.get_meta("paint").albedo_color = Color(paint)
+		_player.node.get_meta("paint").set_shader_parameter("body_color", Color(paint))
 
 func _part_cache(node: Node3D) -> Dictionary:
 	var parts := {}

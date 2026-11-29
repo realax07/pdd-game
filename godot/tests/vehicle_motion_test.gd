@@ -61,10 +61,11 @@ func _initialize() -> void:
 	var sedan := models.create("sedan", Color.RED)
 	var hatch := models.create("hatch", Color.BLUE)
 	var crossover := models.create("crossover", Color.WHITE)
-	var sedan_paint: StandardMaterial3D = sedan.get_meta("paint")
-	var hatch_paint: StandardMaterial3D = hatch.get_meta("paint")
+	var sedan_paint: ShaderMaterial = sedan.get_meta("paint")
+	var hatch_paint: ShaderMaterial = hatch.get_meta("paint")
 	var valid_models: bool = _check_model(sedan, 2.72, 1.54) and _check_model(hatch, 2.50, 1.49) \
-		and _check_model(crossover, 2.84, 1.62) and sedan_paint.albedo_color == Color.RED and hatch_paint.albedo_color == Color.BLUE
+		and _check_model(crossover, 2.84, 1.62) and sedan_paint.get_shader_parameter("body_color") == Color.RED \
+		and hatch_paint.get_shader_parameter("body_color") == Color.BLUE
 	sedan.free()
 	hatch.free()
 	crossover.free()
@@ -102,8 +103,13 @@ func _check_model(car: Node3D, wheelbase: float, track: float) -> bool:
 	var front := car.get_node("FrontWheelLeft") as Node3D
 	var rear := car.get_node("WheelLeft") as Node3D
 	var opposite := car.get_node("FrontWheelRight") as Node3D
+	var paint: ShaderMaterial = car.get_meta("paint")
+	var headlight := car.get_node("Headlight") as MeshInstance3D
+	var optics := headlight.get_active_material(0) as StandardMaterial3D
 	return is_equal_approx(front.position.z - rear.position.z, wheelbase) \
 		and is_equal_approx(front.position.x - opposite.position.x, track) \
+		and paint.get_shader_parameter("body_texture") is Texture2D and paint.get_shader_parameter("paint_mask") is Texture2D \
+		and optics.emission_texture is Texture2D \
 		and car.has_node("WheelRight") and car.has_node("Brake") and car.has_node("Headlight") \
 		and car.has_node("LeftSignalFront") and car.has_node("RightSignalRear")
 
