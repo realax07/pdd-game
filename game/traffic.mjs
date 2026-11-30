@@ -1,4 +1,4 @@
-import { alongPath, circleTrafficRoute, junctions, nearestOnPath, trafficRoutes } from './district.mjs';
+import { alongPath, circleTrafficRoute, junctions, nearestOnPath, trafficRoutes, urbanTrafficRouteCount } from './district.mjs';
 import { episodeVehicle, measure, project } from './simulation.mjs';
 import { footprint, footprintsOverlap, movingFootprintsOverlap } from './vehicle-collision.mjs';
 
@@ -10,7 +10,7 @@ const fleet = [
 const wrap = (distance, length) => (distance % length + length) % length;
 const angle = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 const routeJunctions = new Map(trafficRoutes.map((route) => [route, junctions.filter(({ id }) => route.stations.has(id))
-  .map((node) => ({ ...node, along: nearestOnPath(route, node).along, clearance: node.radius + 3.5 }))]));
+  .map((node) => ({ ...node, along: nearestOnPath(route, node).along, clearance: node.radius + (node.radius >= 8.5 ? 8 : 3.5) }))]));
 
 function junctionDistance(actor, junction) {
   const { route, distance, direction } = actor;
@@ -29,10 +29,12 @@ export function trafficPose(route, distance, direction, lane) {
 
 export function createTraffic() {
   const actors = [];
-  for (let index = 0; index <= 24; index++) {
+  const cityRoutes = Array.from({ length: 24 }, (_, index) => trafficRoutes[index % urbanTrafficRouteCount]);
+  const expansionRoutes = trafficRoutes.slice(urbanTrafficRouteCount)
+    .flatMap((route) => Array(Math.max(2, Math.round(route.length / 560))).fill(route));
+  for (const [index, route] of [...cityRoutes, circleTrafficRoute, ...expansionRoutes].entries()) {
     const [model, color] = fleet[index % fleet.length];
-    const onCircle = index === 24;
-    const route = onCircle ? circleTrafficRoute : trafficRoutes[index % trafficRoutes.length];
+    const onCircle = route === circleTrafficRoute;
     const direction = !onCircle && index % 3 === 1 ? -1 : 1;
     let distance = route.length * ((0.19 + index * 0.231) % 1);
     const lane = index % 3 === 0 ? 2.6 : 1.83;

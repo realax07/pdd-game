@@ -31,6 +31,8 @@ var _skid_meshes: Array[MeshInstance3D] = []
 var _skid_cursor := 0
 var _native_pose := Vector3(-1.8, 0.034, -120)
 var _native_yaw := 0.0
+var _native_reverse_held := false
+var _native_reverse_braking := false
 var _native_spin := 0.0
 var _native_motion := {"speed": 0.0, "steer": 0.0, "slip": 0.0}
 
@@ -329,10 +331,15 @@ func _add_skids(node: Node3D, wheels: Array) -> void:
 func _native_frame(delta: float) -> void:
 	if delta > 0.0:
 		var controls := _native_motion.duplicate()
+		var throttle := Input.is_physical_key_pressed(KEY_W)
+		var reverse := Input.is_physical_key_pressed(KEY_S) and not throttle
+		if reverse and not _native_reverse_held:
+			_native_reverse_braking = _native_motion.speed > 0.0
+		_native_reverse_held = reverse
 		controls.merge({"grip": 1.0, "dt": delta, "limit": 25.0, "on_road": true,
-			"gas": Input.is_physical_key_pressed(KEY_W), "reverse": Input.is_physical_key_pressed(KEY_S),
+			"gas": throttle, "reverse": reverse and not _native_reverse_braking,
 			"left": Input.is_physical_key_pressed(KEY_A), "right": Input.is_physical_key_pressed(KEY_D),
-			"brake": Input.is_physical_key_pressed(KEY_SPACE), "emergency": Input.is_physical_key_pressed(KEY_B),
+			"brake": Input.is_physical_key_pressed(KEY_SPACE) or (reverse and _native_reverse_braking), "emergency": Input.is_physical_key_pressed(KEY_B),
 			"handbrake": Input.is_physical_key_pressed(KEY_V)})
 		_native_motion = Motion.step(controls)
 		var heading: float = _native_yaw + _native_motion.turn * 0.5

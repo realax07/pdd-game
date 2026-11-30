@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { obstructionAt, perimeter, roadDistance, roundaboutOrigin, streets, surfaceAt, trafficRoutes } from '../game/district.mjs';
+import { alongPath, obstructionAt, perimeter, riverDistance, roadDistance, roundaboutOrigin, streets, surfaceAt, trafficRoutes } from '../game/district.mjs';
 import { markingStrip, roadMarkings } from '../game/road-markings.mjs';
 import { advanceCar, episodeVehicle, makeEpisode, measure, project, signalLights, startCar, tickEpisode, toggleLights, trainingOrigin } from '../game/simulation.mjs';
 import { advanceTraffic, createTraffic, mergeIntoTraffic, scriptedTraffic, trafficPose } from '../game/traffic.mjs';
@@ -64,6 +64,38 @@ test('улицы разной ширины соединены с поворот�
   assert.equal(obstructionAt({ x: rail.x - 5, z: rail.z }), null);
 });
 
+test('обе стороны города соединены непрерывными дорогами через семь мостов', () => {
+  const connected = new Set(['market']);
+  for (const node of connected) {
+    for (const { from, to } of streets) {
+      if (from === node) connected.add(to);
+      if (to === node) connected.add(from);
+    }
+  }
+  assert.ok(streets.every(({ from, to }) => connected.has(from) && connected.has(to)));
+  assert.ok(streets.reduce((total, street) => total + street.length, 0) > 16_000);
+  const bridges = streets.filter(({ id }) => id.endsWith('-bridge'));
+  assert.equal(bridges.length, 7);
+  const { asphalt } = buildRoadPolygons();
+  for (const bridge of bridges) {
+    let overWater = 0;
+    for (let at = 4; at < bridge.length - 4; at += 2) {
+      const center = alongPath(bridge, at);
+      if (riverDistance(center) > -2) continue;
+      overWater++;
+      for (const side of [-5.25, -1.83, 1.83, 5.25]) {
+        const lane = project(center, side, 0);
+        assert.equal(surfaceAt(lane).type, 'road', bridge.id);
+        assert.equal(obstructionAt(lane, 0.9), null, bridge.id);
+        assert.equal(contains(asphalt, lane), true, bridge.id);
+      }
+    }
+    assert.ok(overWater > 20, bridge.id);
+  }
+  assert.equal(surfaceAt({ x: 198, z: 1 }).type, 'water');
+  assert.equal(obstructionAt({ x: 198, z: 1 }), 'riverbank');
+});
+
 test('машина может переехать бордюр, меняет высоту и возвращается на дорогу', () => {
   const car = Object.assign(startCar(), { x: -5.8, z: 43, yaw: -Math.PI / 2, speed: 4 });
   assert.equal(surfaceAt(car).type, 'road');
@@ -93,6 +125,17 @@ test('по краю проезжей части каждое колесо пол
     return { speed: 0, steer: 0, turn: 0, slip: 0 };
   });
   assert.ok(car.roll < 0);
+});
+
+test('S тормозит до полной остановки, задний ход начинается при следующем нажатии', () => {
+  const origin = { x: 0, z: 41, yaw: 0 };
+  const car = Object.assign(startCar(origin, 0), { speed: 50 / 3.6 });
+  for (let frame = 0; frame < 200; frame++) advanceCar(car, { reverse: true }, 0.02);
+  assert.equal(car.speed, 0);
+  assert.ok(car.z - origin.z > 13 && car.z - origin.z < 15.5);
+  advanceCar(car, {}, 0.02);
+  advanceCar(car, { reverse: true }, 0.02);
+  assert.ok(car.speed < 0);
 });
 
 test('трафик ездит по замкнутым дорогам, тормозя перед машиной, без скачка на стыке', () => {

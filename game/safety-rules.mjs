@@ -1,3 +1,5 @@
+import { normalDeceleration, normalStoppingDistance, roadGrip } from './braking.mjs';
+
 export const safetyDriving = [
   {
     id: 'emergency-stop', title: 'Торможение перед препятствием', category: 'Скорость', location: 'street',
@@ -46,8 +48,7 @@ export const safetyDriving = [
 ];
 
 export const barrierAt = 2.5;
-export const followingGap = (speed, leaderSpeed) => 2.4 + speed * 0.8 + Math.max(0, speed ** 2 - leaderSpeed ** 2) / 11.2;
-export const normalStoppingDistance = (speed, brakeFactor = 1) => Math.abs(speed) * 0.1 + speed ** 2 / (11.2 * brakeFactor);
+export const followingGap = (speed, leaderSpeed) => 2.4 + speed * 0.8 + Math.max(0, speed ** 2 - leaderSpeed ** 2) / (2 * normalDeceleration);
 
 export function yellowSignal(episode) {
   if (episode.yellowAt === undefined) return 'green';
@@ -72,7 +73,8 @@ export function evaluateSafety(episode, { along, side, front, kph, car, actor, f
       const inLane = side > 0 && side < 7.3;
       if (episode.yellowAt === undefined && inLane && along >= -20.5) {
         episode.yellowAt = episode.seconds;
-        episode.canContinueOnYellow = normalStoppingDistance(car.speed, car.vehicle?.brake) > Math.max(0, -8.4 - front) + 0.15;
+        episode.canContinueOnYellow = normalStoppingDistance(car.speed, car.vehicle?.brake, roadGrip(car.surface ?? 'road', episode.variant.wet))
+          > Math.max(0, -8.4 - front) + 0.15;
       }
       if (!episode.committed && inLane && front >= -8.4 && forward) {
         const signal = yellowSignal(episode);

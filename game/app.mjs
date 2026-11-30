@@ -1,6 +1,6 @@
 import { chooseScenario, describeResult, drivingScenarios, getScenario, ruleCaption, ruleLink, scenarios } from './catalog.mjs';
 import { createWorld } from './city.mjs';
-import { perimeter } from './district.mjs';
+import { districtBounds, perimeter, riverOutline } from './district.mjs';
 import roadPolygons from './road-polygons.mjs';
 import { createDrivingCoach } from './driving-coach.mjs';
 import { defaultVehicle, validPaint, vehicleById, vehicles } from './vehicles.mjs';
@@ -66,7 +66,9 @@ const layout = `
     <div class="bottom-hud">
       <div class="instruments"><button id="left-lamp" class="turn-lamp" data-action="left" aria-label="Левый поворотник" aria-keyshortcuts="Q" aria-pressed="false" title="Левый поворотник (Q)">◀</button><div class="speed"><output id="speed">0</output><span>км/ч</span></div><button id="right-lamp" class="turn-lamp" data-action="right" aria-label="Правый поворотник" aria-keyshortcuts="E" aria-pressed="false" title="Правый поворотник (E)">▶</button></div>
       <div class="drive-buttons"><button id="hazard" class="button button-dark hazard" data-action="hazards" aria-keyshortcuts="H" aria-pressed="false"><span aria-hidden="true">△</span> Аварийка <kbd>H</kbd></button><button id="headlights" class="button button-dark" data-action="headlights" aria-keyshortcuts="L" aria-pressed="true">Ближний свет <kbd>L</kbd></button><button class="button button-dark" data-action="camera">Камера <kbd>C</kbd></button><button class="button button-dark" data-action="controls">Управление</button></div>
-      <div class="map-area"><canvas id="map" width="156" height="156" aria-label="Карта района"></canvas></div>
+      <button class="map-area" type="button" data-action="map" aria-label="Карта города" aria-keyshortcuts="M" title="Карта города (M)">
+        <canvas id="map" width="156" height="156" aria-hidden="true"></canvas>
+      </button>
     </div>
     <span id="save-status" class="save-status" role="status" hidden></span>
     <span id="surface-status" class="surface-status" hidden></span>
@@ -140,6 +142,33 @@ function mapPath(rings) {
 
 const mapDistrict = mapPath([perimeter.map(({ x, z }) => [x, z])]);
 const mapRoads = mapPath(roadPolygons.asphalt.flat());
+const mapRiver = mapPath([riverOutline.map(({ x, z }) => [x, z])]);
+
+function drawDistrict(ctx) {
+  ctx.fillStyle = '#293b37';
+  ctx.fill(mapDistrict);
+  ctx.save();
+  ctx.clip(mapDistrict);
+  ctx.fillStyle = '#386674';
+  ctx.fill(mapRiver);
+  ctx.fillStyle = '#7d908e';
+  ctx.fill(mapRoads, 'evenodd');
+  ctx.restore();
+}
+
+function drawCarPointer(ctx, x, y, yaw = 0) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(yaw);
+  ctx.fillStyle = '#a8f2d7';
+  ctx.beginPath();
+  ctx.moveTo(0, -8);
+  ctx.lineTo(-6, 6);
+  ctx.lineTo(6, 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
 
 function drawMap(ctx, car, episode) {
   const { width, height } = ctx.canvas;
@@ -151,13 +180,10 @@ function drawMap(ctx, car, episode) {
   ctx.save();
   ctx.scale(-scale, -scale);
   ctx.translate(-car.x, -car.z);
-  ctx.fillStyle = '#293b37';
-  ctx.fill(mapDistrict);
+  drawDistrict(ctx);
   ctx.strokeStyle = '#536a5b';
   ctx.lineWidth = 2;
   ctx.stroke(mapDistrict);
-  ctx.fillStyle = '#7d908e';
-  ctx.fill(mapRoads, 'evenodd');
   ctx.restore();
   if (episode) {
     ctx.fillStyle = '#ffcf76';
@@ -173,13 +199,29 @@ function drawMap(ctx, car, episode) {
     ctx.fill();
   }
   ctx.restore();
-  ctx.fillStyle = '#a8f2d7';
-  ctx.beginPath();
-  ctx.moveTo(width / 2, height / 2 - 8);
-  ctx.lineTo(width / 2 - 6, height / 2 + 6);
-  ctx.lineTo(width / 2 + 6, height / 2 + 6);
-  ctx.closePath();
-  ctx.fill();
+  drawCarPointer(ctx, width / 2, height / 2);
+}
+
+function drawCityMap(ctx, car, episode) {
+  const { width, height } = ctx.canvas;
+  const { minX, maxX, minZ, maxZ } = districtBounds;
+  const midX = (minX + maxX) / 2;
+  const midZ = (minZ + maxZ) / 2;
+  const scale = Math.min((width - 36) / (maxX - minX), (height - 36) / (maxZ - minZ));
+  const mapX = (x) => width / 2 + (midX - x) * scale;
+  const mapY = (z) => height / 2 + (midZ - z) * scale;
+  ctx.save();
+  ctx.translate(mapX(0), mapY(0));
+  ctx.scale(-scale, -scale);
+  drawDistrict(ctx);
+  ctx.restore();
+  if (episode) {
+    ctx.fillStyle = '#ffcf76';
+    ctx.beginPath();
+    ctx.arc(mapX(episode.origin.x), mapY(episode.origin.z), 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  drawCarPointer(ctx, mapX(car.x), mapY(car.z), -car.yaw);
 }
 
 export async function mount(root, account, token) {
@@ -576,7 +618,7 @@ export async function mount(root, account, token) {
   function pause() {
     if (!drive || dialog) return;
     openDialog('pause', `<h2>Пауза</h2>${resultView && drive.mode === 'free_drive' ? `<p>Последний эпизод · ${resultView.title} · ${outcomes[resultView.outcome]}</p>` : ''}
-      <div class="dialog-actions">${primary('resume', 'Продолжить')}${resultView?.rules.length ? secondary('review', 'Разбор эпизода') : ''}${secondary('controls', 'Управление')}${secondary('end', 'Завершить')}</div>`);
+      <div class="dialog-actions">${primary('resume', 'Продолжить')}${resultView?.rules.length ? secondary('review', 'Разбор эпизода') : ''}${secondary('map', 'Карта города')}${secondary('controls', 'Управление')}${secondary('end', 'Завершить')}</div>`);
   }
 
   function review() {
@@ -585,9 +627,15 @@ export async function mount(root, account, token) {
   }
 
   function controls() {
-    openDialog('controls', `<h2>Управление</h2><dl class="controls-list"><dt>Газ</dt><dd><kbd>W</kbd> <kbd>↑</kbd></dd><dt>Руль</dt><dd><kbd>A</kbd> <kbd>D</kbd> <kbd>←</kbd> <kbd>→</kbd></dd><dt>Рабочий тормоз</dt><dd><kbd>Пробел</kbd></dd><dt>Экстренный тормоз</dt><dd><kbd>B</kbd></dd><dt>Ручник</dt><dd><kbd>V</kbd></dd><dt>Тормоз / задний ход</dt><dd><kbd>S</kbd> <kbd>↓</kbd></dd><dt>Поворотники</dt><dd><kbd>Q</kbd> <kbd>E</kbd></dd><dt>Аварийная сигнализация</dt><dd><kbd>H</kbd></dd><dt>Ближний свет</dt><dd><kbd>L</kbd></dd><dt>Камера</dt><dd><kbd>C</kbd></dd><dt>Посмотреть в стороны</dt><dd><kbd>Z</kbd> <kbd>X</kbd></dd></dl>
+    openDialog('controls', `<h2>Управление</h2><dl class="controls-list"><dt>Газ</dt><dd><kbd>W</kbd> <kbd>↑</kbd></dd><dt>Руль</dt><dd><kbd>A</kbd> <kbd>D</kbd> <kbd>←</kbd> <kbd>→</kbd></dd><dt>Рабочий тормоз</dt><dd><kbd>Пробел</kbd></dd><dt>Экстренный тормоз</dt><dd><kbd>B</kbd></dd><dt>Ручник</dt><dd><kbd>V</kbd></dd><dt>Тормоз / задний ход после остановки</dt><dd><kbd>S</kbd> <kbd>↓</kbd></dd><dt>Поворотники</dt><dd><kbd>Q</kbd> <kbd>E</kbd></dd><dt>Аварийная сигнализация</dt><dd><kbd>H</kbd></dd><dt>Ближний свет</dt><dd><kbd>L</kbd></dd><dt>Камера</dt><dd><kbd>C</kbd></dd><dt>Посмотреть в стороны</dt><dd><kbd>Z</kbd> <kbd>X</kbd></dd><dt>Карта города</dt><dd><kbd>M</kbd></dd></dl>
       <p><small>Модели машин адаптированы из <a href="https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5" target="_blank" rel="noopener noreferrer">Generic Passenger Car Pack</a> от Comrade1280 (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>).</small></p>
       <div class="dialog-actions">${primary('resume', 'К поездке')}</div>`);
+  }
+
+  function cityMap() {
+    openDialog('map', `<h2>Карта города</h2><canvas class="city-overview" width="600" height="530" aria-label="Дороги, река и положение машины"></canvas>
+      <div class="dialog-actions">${primary('resume', 'К поездке')}</div>`);
+    drawCityMap(elements.dialog.querySelector('canvas').getContext('2d'), car, episode);
   }
 
   function endRide() {
@@ -627,6 +675,10 @@ export async function mount(root, account, token) {
       if (event.detail) elements.world.focus();
     }
     else if (action === 'pause') pause();
+    else if (action === 'map' && car) {
+      if (event.detail && !dialog) elements.world.focus();
+      cityMap();
+    }
     else if (action === 'controls') controls();
     else if (action === 'review') review();
     else if (action === 'resume') closeDialog();
@@ -692,15 +744,16 @@ export async function mount(root, account, token) {
     requestAnimationFrame(runFrame);
   }
 
-  const driveKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space', 'KeyB', 'KeyV', 'KeyQ', 'KeyE', 'KeyH', 'KeyL', 'KeyZ', 'KeyX', 'KeyC']);
+  const driveKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space', 'KeyB', 'KeyV', 'KeyQ', 'KeyE', 'KeyH', 'KeyL', 'KeyZ', 'KeyX', 'KeyC', 'KeyM']);
   window.addEventListener('keydown', (event) => {
     if (screen !== 'driving') return;
     if (event.code === 'Escape') {
-      if (dialog === 'pause' || dialog === 'controls' || dialog === 'review') closeDialog();
+      if (['pause', 'controls', 'review', 'map'].includes(dialog)) closeDialog();
       else if (!dialog) pause();
       return;
     }
     if (dialog) {
+      if (event.code === 'KeyM' && dialog === 'map' && !event.repeat) closeDialog();
       if (event.key === 'Tab') {
         const focusable = [...elements.dialog.querySelectorAll('button, a[href], summary')];
         const first = focusable.at(0);
@@ -721,6 +774,7 @@ export async function mount(root, account, token) {
     input.add(event.code);
     if (event.repeat) return;
     if (event.code === 'KeyC') carView = carView === 'chase' ? 'driver' : 'chase';
+    if (event.code === 'KeyM') cityMap();
     if (event.code === 'KeyQ') toggleLights(car, 'left');
     if (event.code === 'KeyE') toggleLights(car, 'right');
     if (event.code === 'KeyH') toggleLights(car, 'hazards');

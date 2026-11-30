@@ -42,6 +42,7 @@ const signals = { red: 0, yellow: 1, green: 2, 'flashing-yellow': 1 };
 export async function createWorld(canvas) {
   const bridge = await startGodot(canvas);
   const fleet = createTraffic();
+  const cityFleetSize = fleet.length;
   const markers = new Map();
   const wheels = new Map();
   const river = alongPath(streets.find(({ id }) => id === 'embankment'), 50);
@@ -99,7 +100,7 @@ export async function createWorld(canvas) {
       }
     }
     advanceTraffic(visibleFleet, obstacles, dt);
-    if (player && fleet.length > 32) {
+    if (player && fleet.length > cityFleetSize + 7) {
       const outOfView = fleet.findIndex((actor) => {
         if (actor.id.startsWith('traffic-')) return false;
         const dx = actor.x - player.x;
@@ -173,10 +174,11 @@ export async function createWorld(canvas) {
       if (staticVehicle || spawnIsClear(next, player)) staticVehicle = next;
     }
     updateTraffic(episode, player, dt);
-    const vehicles = [...fleet.filter(isActive), ...[scripted, staticVehicle].filter(Boolean)]
-      .map((pose) => vehicleRow(pose, time, dt, pose.kind === 'barrier' ? 'RoadBarrier' : vehicleTemplate(pose.model, pose.color)));
-    const menu = !player;
     const pose = player ?? hero;
+    const vehicles = [...fleet.filter(isActive), ...[scripted, staticVehicle].filter(Boolean)]
+      .filter(({ x, z }) => (x - pose.x) ** 2 + (z - pose.z) ** 2 < 445 ** 2)
+      .map((actor) => vehicleRow(actor, time, dt, actor.kind === 'barrier' ? 'RoadBarrier' : vehicleTemplate(actor.model, actor.color)));
+    const menu = !player;
     const car = vehicleRow({ ...pose, paint: pose.paint ?? paint, brake: braking }, time, dt, pose.vehicle?.model ?? vehicle.model, 'player');
     const interior = !menu && view !== 'chase';
     let eye;

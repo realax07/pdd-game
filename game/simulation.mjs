@@ -3,9 +3,11 @@ import { obstructionAt, roundaboutOrigin, scenariosAt, start, surfaceAt, trainin
 import { evaluateAdvanced } from './advanced-driving.mjs';
 import { busActor, circleActor, finishingGreenAt, progressPriority } from './priority-driving.mjs';
 import { footprint, movingFootprintsOverlap } from './vehicle-collision.mjs';
-import { barrierAt, evaluateSafety, normalStoppingDistance, yellowSignal } from './safety-rules.mjs';
+import { barrierAt, evaluateSafety, yellowSignal } from './safety-rules.mjs';
 import { crossingActor, crossingSignal, evaluateCrossing } from './crossing-driving.mjs';
 import { defaultVehicle } from './vehicles.mjs';
+import { emergencyDeceleration, emergencyPressureRate, handbrakeDeceleration, handbrakePressureRate,
+  normalDeceleration, normalStoppingDistance, roadGrip, servicePressureRate } from './braking.mjs';
 
 export const START = start;
 
@@ -61,17 +63,25 @@ function referenceMotion(state) {
   const reverse = state.reverse && !state.gas && !braking;
   const gas = state.gas && !braking;
   const movingOpposite = (gas && speed < 0) || (reverse && speed > 0);
-  if (braking || movingOpposite) speed = Math.sign(speed) * Math.max(0, Math.abs(speed) - (emergency ? 10.25 : handbrake ? 3.8 : 5.6) * grip * dt);
+  const requested = emergency ? emergencyDeceleration : handbrake ? handbrakeDeceleration : normalDeceleration;
+  const rate = emergency ? emergencyPressureRate : handbrake ? handbrakePressureRate : servicePressureRate;
+  const pace = Math.abs(speed);
+  const pressure = braking || movingOpposite ? Math.min(1, state.pressure + dt * rate) : 0;
+  const riseTime = Math.min(dt, (1 - state.pressure) / rate);
+  const averagePressure = pressure - (pressure - state.pressure) * riseTime / (2 * dt);
+  const force = Math.min(requested * state.brakeFactor * Math.sqrt(grip) * averagePressure, emergencyDeceleration * grip);
+  if (braking || movingOpposite) speed = Math.sign(speed) * Math.max(0, Math.abs(speed) - force * dt);
   else if (gas) speed += (speed > limit ? -7.2 : Math.min((limit - speed) / dt, 3.9 - speed * 0.11)) * dt;
   else if (reverse) speed = Math.max(-4, speed - 2.7 * dt);
   else speed = Math.sign(speed) * Math.max(0, Math.abs(speed) - ((on_road ? 1.1 : 2.35) + Math.abs(speed) * 0.05) * dt);
   const steering = Number(state.left) - Number(state.right);
   steer += (steering - steer) * (1 - Math.exp(-dt * 11));
   const steeringGain = Math.min(Math.abs(speed) * 0.23, 1.35, 14 / Math.max(8, Math.abs(speed)));
-  return { speed, steer, turn: steer * dt * Math.sign(speed) * steeringGain, slip: 0, skidding: false, braking };
+  const stopped = (braking || movingOpposite) && speed === 0 && force > 0;
+  const travel = (state.speed + speed) / 2 * (stopped ? Math.min(dt, pace / force) : dt);
+  return { speed, steer, turn: steer * dt * Math.sign(speed) * steeringGain, travel, slip: 0, pressure,
+    skidding: false, braking: braking || movingOpposite };
 }
-
-export const roadGrip = (surface, wet) => surface === 'road' ? wet ? 0.64 : 1 : surface === 'sidewalk' ? 0.67 : 0.47;
 
 function wheelSurfaces(car, vehicle) {
   const halfTrack = (vehicle.track ?? defaultVehicle.track) / 2;
@@ -90,13 +100,16 @@ export function advanceCar(car, input, dt, nearby = [], move = referenceMotion) 
   const vehicle = car.vehicle ?? defaultVehicle;
   const wheelGrips = wheelSurfaces(car, vehicle).map(({ type }) => roadGrip(type, input.wet));
   const initialSpeed = car.speed;
+  const reverseHeld = Boolean(input.reverse && !input.gas);
+  car.reverseBraking = reverseHeld && (car.reverseHeld ? car.reverseBraking : initialSpeed > 0);
+  car.reverseHeld = reverseHeld;
   const nextMotion = move({
     speed: car.speed, steer: car.steer, slip: car.slip ?? 0, dt, on_road: onRoad,
     wheelbase: vehicle.wheelbase, track: vehicle.track ?? defaultVehicle.track, steering: vehicle.steering, brakeFactor: vehicle.brake,
     acceleration: vehicle.acceleration, pressure: car.brakePressure ?? 0,
     rearLateralSpeed: car.rearLateralSpeed ?? 0, wheelGrips, grip: roadGrip(current.type, input.wet),
     limit: Math.min(surfaceLimit, input.speedLimit ?? 25),
-    gas: Boolean(input.gas), reverse: Boolean(input.reverse), brake: Boolean(input.brake),
+    gas: Boolean(input.gas), reverse: reverseHeld && !car.reverseBraking, brake: Boolean(input.brake || car.reverseBraking),
     emergency: Boolean(input.emergency), handbrake: Boolean(input.handbrake), left: Boolean(input.left), right: Boolean(input.right),
   });
   const yaw = car.yaw + nextMotion.turn;
@@ -341,7 +354,7 @@ export function tickEpisode(episode, car, dt, traffic) {
         const closing = Math.max(0, car.speed + (car.deceleration ?? 0) * dt - Math.max(0, (other.speed ?? 0) * Math.cos(other.yaw - car.yaw)));
         const clearance = relative.along - ((car.length ?? 4.64) + (other.length ?? 4.7)) / 2;
         return closing > 1 && relative.along > 0 && Math.abs(relative.side) < ((car.width ?? 1.89) + (other.width ?? 1.9)) * 0.5
-          && clearance < normalStoppingDistance(closing, car.vehicle?.brake) + 1.5;
+          && clearance < normalStoppingDistance(closing, car.vehicle?.brake, roadGrip(car.surface, variant.wet)) + 1.5;
       });
       const state = { along, side, front, kph, actor, forward, followsLane, car, dt, fail, finish, vehicleBlocked, emergencyNeeded };
       const advanced = evaluateAdvanced(episode, state) ?? progressPriority(episode, state)

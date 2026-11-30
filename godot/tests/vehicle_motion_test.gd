@@ -4,7 +4,7 @@ const Motion = preload("res://vehicle_motion.gd")
 const Models = preload("res://car_models.gd")
 
 func _initialize() -> void:
-	var base := {"speed": 14.0, "steer": 0.0, "slip": 0.0, "dt": 0.02, "on_road": true,
+	var base := {"speed": 50.0 / 3.6, "steer": 0.0, "slip": 0.0, "dt": 0.02, "on_road": true,
 		"grip": 1.0, "limit": 25.0, "gas": false, "reverse": false, "brake": false,
 		"emergency": false, "handbrake": false, "left": false, "right": false}
 	var normal := base.duplicate()
@@ -13,11 +13,16 @@ func _initialize() -> void:
 	emergency.emergency = true
 	var wet: Dictionary = emergency.duplicate()
 	wet.grip = 0.64
+	var normal_wet := normal.duplicate()
+	normal_wet.grip = wet.grip
 	var stopped_normal := _travel_to_stop(normal)
 	var stopped_emergency := _travel_to_stop(emergency)
 	var stopped_wet := _travel_to_stop(wet)
-	if not (stopped_emergency < stopped_normal and stopped_wet > stopped_emergency and stopped_wet < stopped_normal):
-		push_error("Рабочее, экстренное и мокрое торможение должны давать разные тормозные пути")
+	var stopped_normal_wet := _travel_to_stop(normal_wet)
+	if not (stopped_normal > 13.4 and stopped_normal < 15.2 and stopped_emergency > 8.7 and stopped_emergency < 10.1
+		and stopped_wet > stopped_emergency * 1.35 and stopped_normal_wet > stopped_wet and stopped_normal_wet > stopped_normal):
+		push_error("Тормозной путь с 50 км/ч вне ожидаемого диапазона: %.2f, %.2f, %.2f, %.2f" %
+			[stopped_normal, stopped_emergency, stopped_normal_wet, stopped_wet])
 		quit(1)
 		return
 	var slow := _steered(base, 5.0)
@@ -73,7 +78,8 @@ func _initialize() -> void:
 		push_error("Модели должны иметь разные пропорции и независимую окраску")
 		quit(1)
 		return
-	print("Тормозной путь: рабочий %.2f м, экстренный %.2f м, экстренный на мокром %.2f м. Занос и восстановление: OK." % [stopped_normal, stopped_emergency, stopped_wet])
+	print("Тормозной путь с 50 км/ч: рабочий %.2f м, экстренный %.2f м, рабочий на мокром %.2f м, экстренный на мокром %.2f м. Занос и восстановление: OK." %
+		[stopped_normal, stopped_emergency, stopped_normal_wet, stopped_wet])
 	quit(0)
 
 func _check_axles(base: Dictionary) -> bool:

@@ -1,7 +1,8 @@
 extends RefCounted
 
-const NORMAL_BRAKE := 5.6
-const EMERGENCY_BRAKE := 10.25
+const NORMAL_BRAKE := 7.25
+const EMERGENCY_BRAKE := 10.75
+const HANDBRAKE := 3.8
 const FRONT_WEIGHT := 0.54
 const MAX_TYRE_ACCEL := 10.75
 
@@ -27,11 +28,16 @@ static func step(state: Dictionary) -> Dictionary:
 	var slope := tan(steer)
 	var corner := pace * pace * slope / wheelbase
 	var pressure: float = state.get("pressure", 0.0)
-	var pressure_rate := 16.0 if emergency else 5.5 if applying_brake else 14.0
+	var pressure_rate := 26.0 if emergency else 7.0 if handbrake else 12.0
+	var rise_time := minf(dt, (1.0 - pressure) / pressure_rate)
+	var previous_pressure := pressure
 	pressure = move_toward(pressure, 1.0 if applying_brake else 0.0, dt * pressure_rate)
 	var brake_factor: float = state.get("brakeFactor", 1.0)
-	var brake_request := (EMERGENCY_BRAKE if emergency else 3.8 if handbrake else NORMAL_BRAKE) * brake_factor
-	brake_request *= pressure if applying_brake else 0.0
+	var average_pressure := pressure - (pressure - previous_pressure) * rise_time / (2.0 * dt)
+	var brake_request := (EMERGENCY_BRAKE if emergency else HANDBRAKE if handbrake else NORMAL_BRAKE) * brake_factor
+	# Ease the pedal just before coming to rest in a routine stop.
+	var low_speed_factor := 1.0 if emergency or handbrake else lerpf(0.68, 1.0, smoothstep(0.15, 2.0, pace))
+	brake_request *= average_pressure * low_speed_factor if applying_brake else 0.0
 	var drive_request := 0.0
 	var limit: float = state.limit
 	if accelerating and not reversing_direction:
@@ -54,7 +60,7 @@ static func step(state: Dictionary) -> Dictionary:
 			var grip: float = grips[axle * 2 + wheel]
 			var budget := grip * load * MAX_TYRE_ACCEL
 			var reserved := minf(absf(corner) * load, budget * (0.40 if emergency else 0.65))
-			var demand := brake_request * load * grip
+			var demand := brake_request * load * sqrt(grip)
 			if handbrake_only:
 				demand = 0.0 if axle == 0 else demand / axle_load
 			var longitudinal_budget := sqrt(maxf(0.0, budget * budget - reserved * reserved))
@@ -78,7 +84,10 @@ static func step(state: Dictionary) -> Dictionary:
 		var drag := 1.1 if state.on_road else 2.35
 		speed = move_toward(speed, 0.0, (drag + absf(speed) * 0.05) * dt)
 
-	var rolling_speed := (initial_speed + speed) * 0.5
+	var moving_time := dt
+	if applying_brake and speed == 0.0 and brake_force > 0.0:
+		moving_time = minf(dt, pace / brake_force)
+	var rolling_speed := (initial_speed + speed) * 0.5 * moving_time / dt
 	var front_capacity := axle_grip.x / FRONT_WEIGHT
 	var rear_capacity := axle_grip.y / (1.0 - FRONT_WEIGHT)
 	var front_response := clampf(front_capacity / maxf(absf(corner), 0.1), 0.0, 1.0)

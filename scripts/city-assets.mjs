@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { alongPath, blocks, parks, perimeter, roadDistance, roadHeight, roundaboutOrigin, sidewalkHeight, streets, surfaceAt, waterfront } from '../game/district.mjs';
+import { alongPath, blocks, districtBounds, parks, perimeter, riverBanks, riverDistance, riverOutline,
+  roadDistance, roadHeight, roundaboutOrigin, sidewalkHeight, sidewalkWidth, streets, surfaceAt } from '../game/district.mjs';
 import { project } from '../game/simulation.mjs';
 import { roundaboutLayout } from '../game/priority-driving.mjs';
 import { controlledCrossingLine } from '../game/crossing-driving.mjs';
@@ -366,6 +367,38 @@ function polygon(parent, vertices, y, surface) {
   parent.add(mesh);
 }
 
+function riverScenery(city) {
+  const water = new THREE.MeshStandardMaterial({ color: 0x4e839a, roughness: 0.32, metalness: 0.12, side: THREE.DoubleSide });
+  const stone = new THREE.MeshStandardMaterial({ color: 0xb8ab96, roughness: 0.91, side: THREE.DoubleSide });
+  polygon(city, riverOutline, -0.022, water);
+  riverBanks.forEach((bank, index) => {
+    const inland = index ? 1 : -1;
+    polygon(city, [...bank, ...bank.toReversed().map(({ x, z }) => ({ x: x + inland * 5.5, z }))], 0.005, stone);
+    for (const [i, a] of bank.slice(0, -1).entries()) {
+      const b = bank[i + 1];
+      const count = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 7);
+      const at = (t) => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+      for (let j = 0; j < count; j++) {
+        if (roadDistance(at((j + 0.5) / count)) > sidewalkWidth + 1.1) rail(city, at(j / count), at((j + 1) / count), 0x405758, true);
+      }
+    }
+  });
+  for (const bridge of streets.filter(({ id }) => id.endsWith('-bridge'))) {
+    const steps = Math.ceil(bridge.length / 3);
+    const wet = Array.from({ length: steps + 1 }, (_, i) => bridge.length * i / steps)
+      .filter((at) => riverDistance(alongPath(bridge, at)) < 5);
+    const begin = alongPath(bridge, wet[0]);
+    const end = alongPath(bridge, wet.at(-1));
+    for (const side of [-1, 1]) {
+      const offset = side * (bridge.half + sidewalkWidth - 0.08);
+      const a = project(begin, offset, 0);
+      const b = project(end, offset, 0);
+      segment(city, a, b, 0.42, 0.34, -0.08, 0x7a807c);
+      rail(city, a, b, 0x445e5f);
+    }
+  }
+}
+
 function segment(parent, a, b, width, height, y, color, shadows = false) {
   const dx = b.x - a.x;
   const dz = b.z - a.z;
@@ -481,15 +514,12 @@ export function buildCity(scene) {
     market: ['#ccbc9e', '#606d61'], school: ['#bfab85', '#7e785d'], depot: ['#888f87', '#686c67'],
     station: ['#c5aa8e', '#786d61'], library: ['#b3a594', '#78675a'],
   };
-  flat(city, 960, 900, -72, 0, -0.035, 0x71815b);
-  polygon(city, [...waterfront, { x: 92, z: 326 }, { x: 348, z: 332 }, { x: 339, z: -195 }, { x: 173, z: -193 }],
-    -0.021, new THREE.MeshStandardMaterial({ color: 0x4c899b, roughness: 0.29, metalness: 0.12, side: THREE.DoubleSide }));
-  polygon(city, waterfront.map(({ x, z }) => ({ x: x - 5.5, z })).concat([...waterfront].reverse()),
-    0.005, new THREE.MeshStandardMaterial({ color: 0xb8ab96, roughness: 0.91, side: THREE.DoubleSide }));
+  const { minX, maxX, minZ, maxZ } = districtBounds;
+  flat(city, maxX - minX + 460, maxZ - minZ + 460, (minX + maxX) / 2, (minZ + maxZ) / 2, -0.035, 0x71815b);
+  riverScenery(city);
   perimeter.forEach((a, index) => {
     const b = perimeter[(index + 1) % perimeter.length];
-    const atWater = waterfront.includes(a) && waterfront.includes(b);
-    rail(city, a, b, atWater ? 0x3e5255 : 0x777267, atWater);
+    if (riverDistance({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 }) > 0) rail(city, a, b, 0x777267);
   });
   roadway(city, random);
   decorateRoundabout(city, roundaboutOrigin);
@@ -528,13 +558,13 @@ export function buildCity(scene) {
       const side = d % 3 < 1 ? -1 : 1;
       const outside = project(p, side * (street.half + 2.12), 0);
       const outer = project(p, side * (street.half + 5.0), 0);
-      if (roadDistance(outside) < 0.5) continue;
+      if (roadDistance(outside) < 0.5 || riverDistance(outside) < 0) continue;
       const height = street.half >= 6 ? 6.6 : 4.35;
       box(city, 0.105, height, 0.105, outside.x, height / 2 + 0.08, outside.z, 0x59635d);
       const inroad = project(p, side * (street.half + 0.34), 0);
       segment(city, outside, inroad, 0.075, 0.08, height, 0x59635d);
       box(city, 0.4, 0.12, 0.21, inroad.x, height - 0.03, inroad.z, 0x434c49);
-      if (random() > 0.25 && roadDistance(outer) > 2.9) tree(city, outer.x, outer.z, random);
+      if (random() > 0.38 && roadDistance(outer) > 2.9 && riverDistance(outer) > 3) tree(city, outer.x, outer.z, random);
     }
   }
   for (let i = 0; i < 148; i++) {
@@ -542,10 +572,10 @@ export function buildCity(scene) {
     const z = -269 + random() * 558;
     if (roadDistance({ x, z }) > 14) tree(city, x, z, random);
   }
-  for (let i = 0; i < 24; i++) {
-    const x = 260 + random() * 45;
-    const z = -170 + random() * 365;
-    tree(city, x, z, random);
+  for (let i = 0; i < 480; i++) {
+    const x = minX + (maxX - minX) * random();
+    const z = minZ + (maxZ - minZ) * random();
+    if (riverDistance({ x, z }) > 9 && roadDistance({ x, z }) > 18) tree(city, x, z, random);
   }
   cityLabel(city, 'НАБЕРЕЖНАЯ', 137, 2.24, 57, -Math.PI / 2, 5.7);
   box(city, 0.07, 2.2, 0.08, 137.05, 1.1, 55, 0x646d65);
