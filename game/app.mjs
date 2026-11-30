@@ -726,6 +726,7 @@ export async function mount(root, account, token) {
     const dt = Math.min((now - lastFrame) / 1000, 0.06);
     lastFrame = now;
     const moving = world && car && drive && !dialog && !authorizationLost;
+    let throttle = false;
     if (moving) {
       const braking = input.has('Space');
       const keys = {
@@ -736,6 +737,7 @@ export async function mount(root, account, token) {
       };
       const vehicles = world.vehicles();
       advanceCar(car, keys, dt, vehicles, world.motion);
+      throttle = !car.braking && (keys.gas || keys.reverse && car.speed < 0);
       const warning = dt > 0 && (drive.mode === 'free_drive' || practice?.scenarioId === 'lane') ? coach(car, vehicles, dt) : null;
       if (warning !== lastWarning) {
         lastWarning = warning;
@@ -770,7 +772,7 @@ export async function mount(root, account, token) {
     }
     const view = input.has('KeyZ') ? 'left' : input.has('KeyX') ? 'right' : carView;
     if (world && (moving || now - lastDraw >= (car ? 90 : reduceMotion ? 800 : 0))) {
-      world.draw(car, episode, view, now / 1000, car?.braking, moving || !car ? dt : 0);
+      world.draw(car, episode, view, now / 1000, car?.braking, moving || !car ? dt : 0, Boolean(moving), throttle);
       lastDraw = now;
     }
     requestAnimationFrame(runFrame);

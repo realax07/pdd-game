@@ -6,7 +6,7 @@ import { markingStrip, roadMarkings } from '../game/road-markings.mjs';
 import { advanceCar, episodeVehicle, makeEpisode, measure, project, signalLights, startCar, tickEpisode, toggleLights, trainingOrigin } from '../game/simulation.mjs';
 import { advanceTraffic, createTraffic, mergeIntoTraffic, scriptedTraffic, trafficPose } from '../game/traffic.mjs';
 import { footprint, footprintsOverlap } from '../game/vehicle-collision.mjs';
-import { buildRoadPolygons } from '../server/road-geometry.mjs';
+import { buildRoadPolygons, buildSidewalkPaths } from '../server/road-geometry.mjs';
 import { parcelIndex } from '../game/parcels.mjs';
 import { cityDressing } from '../scripts/landscape-layout.mjs';
 
@@ -42,6 +42,27 @@ test('единый асфальт и тротуары примыкают на в
     assert.equal(contains(sidewalks, walk), true);
     assert.equal(contains(asphalt, walk), false);
     assert.equal(surfaceAt(walk).type, 'sidewalk');
+  }
+});
+
+test('замкнутые маршруты пешеходов проходят по вымощенным тротуарам в центре и на окраинах', () => {
+  const { sidewalks } = buildRoadPolygons();
+  const paths = buildSidewalkPaths();
+  assert.ok(paths.length > 50);
+  for (const ring of paths) {
+    assert.deepEqual(ring[0], ring.at(-1));
+    for (let i = 1; i < ring.length; i++) {
+      const [ax, az] = ring[i - 1];
+      const [bx, bz] = ring[i];
+      const samples = Math.ceil(Math.hypot(bx - ax, bz - az) / 5);
+      for (let j = 0; j < samples; j++) {
+        const p = { x: ax + (bx - ax) * j / samples, z: az + (bz - az) * j / samples };
+        assert.ok(contains(sidewalks, p), `${p.x}, ${p.z}`);
+        const edge = roadDistance(p);
+        assert.ok(edge > 0.3 && edge < sidewalkWidth - 0.3, `${p.x}, ${p.z}`);
+        assert.equal(obstructionAt(p, 0.28), null);
+      }
+    }
   }
 });
 

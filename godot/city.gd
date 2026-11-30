@@ -3,6 +3,8 @@ extends Node3D
 const Motion = preload("res://vehicle_motion.gd")
 const CarModels = preload("res://car_models.gd")
 const Landscape = preload("res://landscape.gd")
+const SidewalkWalkers = preload("res://sidewalk_walkers.gd")
+const VehicleAudio = preload("res://vehicle_audio.gd")
 const CityAsset = preload("res://generated/city.glb")
 const ModelAsset = preload("res://generated/models.glb")
 const SceneryAsset = preload("res://generated/scenery.glb")
@@ -21,6 +23,8 @@ var _player_model := "sedan"
 var _player_paint := "#269487"
 var _interior: Node3D
 var _pedestrian: Node3D
+var _walkers := SidewalkWalkers.new()
+var _vehicle_audio := VehicleAudio.new()
 var _white_cane: Node3D
 var _legs: Array[Node3D] = []
 var _traffic := {}
@@ -56,6 +60,9 @@ func _ready() -> void:
 		_legs.append(_pedestrian.find_child("Leg" + str(i), true, false))
 	_interior.hide()
 	_pedestrian.hide()
+	add_child(_walkers)
+	_walkers.configure(_pedestrian)
+	add_child(_vehicle_audio)
 	_camera.fov = 65.0
 	_camera.far = 410.0
 	add_child(_camera)
@@ -169,6 +176,10 @@ func _process(delta: float) -> void:
 	_show_pedestrian(state.pedestrian, state.time)
 	_show_markers(state.markers)
 	_camera_pose(state.camera, delta)
+	_walkers.advance(delta if state.get("crowdActive", true) else 0.0, _camera.position)
+	var audio: Dictionary = state.get("audio", {})
+	_vehicle_audio.update_sound(audio.get("active", false) and _bridge.audioAllowed(), audio.get("speed", 0.0),
+		audio.get("throttle", false), audio.get("signaling", false), bool(state.car[9] or state.car[10]), state.interior, delta)
 	if (state.skidFront or state.skidRear) and not state.interior:
 		var wheels: Array = _player.parts.get("FrontWheel", []) if state.skidFront else []
 		if state.skidRear:
@@ -357,3 +368,6 @@ func _native_frame(delta: float) -> void:
 		_native_yaw, 0.0, _native_motion.steer, int(_native_motion.get("braking", false)), 0, 0, 1, _native_spin,
 		_player_paint, _native_motion.get("roll", 0.0)])
 	_camera_pose([eye.x, eye.y, eye.z, target.x, target.y, target.z, "native"], delta)
+	_walkers.advance(delta, _camera.position)
+	_vehicle_audio.update_sound(not OS.has_feature("web") and delta > 0.0 and get_window().has_focus(),
+		_native_motion.speed, Input.is_physical_key_pressed(KEY_W), false, false, false, delta)

@@ -20,7 +20,7 @@ async function startGodot(canvas) {
     script.onerror = () => reject(new Error('Не удалось загрузить веб-движок Godot.'));
     document.head.append(script);
   });
-  const bridge = { snapshot: '{}', read() { return this.snapshot; } };
+  const bridge = { snapshot: '{}', read() { return this.snapshot; }, audioAllowed() { return !document.hidden; } };
   window.PddGame = bridge;
   let timeout;
   const ready = new Promise((resolve, reject) => {
@@ -155,7 +155,7 @@ export async function createWorld(canvas) {
       Number(pose.lowBeam !== false), spin, pose.paint, pose.roll ?? 0];
   }
 
-  function draw(player, episode, view, time, braking = false, dt = 0) {
+  function draw(player, episode, view, time, braking = false, dt = 0, driving = false, throttle = false) {
     prepareScenery(episode, time);
     const actor = episode && episodeActor(episode);
     const rail = episode?.scenario.id === 'unbarred-rail' ? unbarredRail(episode) : null;
@@ -229,6 +229,8 @@ export async function createWorld(canvas) {
     }
     bridge.snapshot = JSON.stringify({
       car, vehicles, interior, pedestrian, markers: [...markers.values()], wet, time,
+      crowdActive: driving || menu, audio: { active: driving, speed: pose.speed ?? 0, throttle,
+        signaling: Boolean(player?.hazards || player?.indicator) },
       skidFront: Boolean(player?.skidFront), skidRear: Boolean(player?.skidRear),
       camera: [eye.x, eyeY, eye.z, target.x, targetY, target.z, menu ? 'menu' : view],
     });

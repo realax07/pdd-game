@@ -1,0 +1,10 @@
+engine-idle.ogg and engine-load.ogg are the recordings Car_Engine_Loop.ogg
+and Car_Engine_Loop_2.ogg from Car Sound Effects Pack by GGBotNet.
+https://opengameart.org/content/car-sound-effects-pack-low-quality
+
+indicator-tick.wav and indicator-tock.wav are trimmed, downmixed and leveled
+from Car Turn Signal Blinker Left and Right.wav by ProductionNow.
+https://freesound.org/people/ProductionNow/sounds/195994/
+
+Both sources are licensed under CC0 1.0 Universal.
+https://creativecommons.org/publicdomain/zero/1.0/

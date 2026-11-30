@@ -6,6 +6,8 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { buildCity, makeActorTemplates, makeObstacle, makeScenery, makeTransit } from './city-assets.mjs';
 import { drivingScenarios, variantOf } from '../game/catalog.mjs';
 import { sceneryTemplate, vehicleTemplate } from '../game/scene-layout.mjs';
+import { buildSidewalkPaths } from '../server/road-geometry.mjs';
+import { sidewalkHeight } from '../game/district.mjs';
 
 // Three's build-time exporter expects these browser APIs for canvas-backed sign textures.
 globalThis.document = { createElement() {
@@ -48,6 +50,7 @@ await bake('city', city);
 const round = (value) => Math.round(value * 1000) / 1000;
 await writeFile(new URL('landscape.json', destination), JSON.stringify(props.map(({ model, x, y = 0.041, z, yaw, width, height, depth }) =>
   [model, ...[x, y, z, yaw, width, height, depth].map(round)])));
+await writeFile(new URL('sidewalks.json', destination), JSON.stringify({ height: sidewalkHeight, paths: buildSidewalkPaths() }));
 
 const models = new THREE.Scene();
 models.add(...makeActorTemplates(), makeObstacle());

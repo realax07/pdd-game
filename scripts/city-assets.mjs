@@ -182,6 +182,7 @@ function human() {
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.129, 12, 10), material(0xba815d));
   head.position.y = 1.58;
   const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.185, 0.32, 5, 10), material(0xec9c52));
+  body.name = 'Jacket';
   body.scale.set(0.9, 1, 0.57);
   body.position.y = 1.22;
   body.castShadow = true;
@@ -194,7 +195,12 @@ function human() {
     box(leg, 0.135, 0.09, 0.235, 0, -0.833, 0.045, 0x232a35);
     limbs.push(leg);
     person.add(leg);
-    box(person, 0.085, 0.43, 0.092, side * 0.198, 1.15, 0, 0xdb8249).rotation.z = side * 0.13;
+    const arm = new THREE.Group();
+    arm.name = 'Sleeve' + (side > 0 ? 1 : 0);
+    arm.position.set(side * 0.189, 1.36, 0);
+    arm.rotation.z = side * 0.13;
+    box(arm, 0.085, 0.43, 0.092, 0, -0.21, 0, 0xdb8249).name = 'SleeveMesh';
+    person.add(arm);
   }
   person.add(body, head);
   person.userData.limbs = limbs;

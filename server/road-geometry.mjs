@@ -64,3 +64,7 @@ export function buildRoadPolygons() {
   const sidewalks = polygonClipping.difference(districtOutline(sidewalkWidth), carriageway);
   return { asphalt, sidewalks, island };
 }
+
+export function buildSidewalkPaths() {
+  return districtOutline(sidewalkWidth / 2).flat();
+}
