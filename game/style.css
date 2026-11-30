@@ -212,6 +212,9 @@ details summary small { display: block; padding-left: 16px; color: var(--muted);
 .map-area { padding: 5px; border-radius: 11px; justify-self: end; }
 .map-area canvas { display: block; width: min(11.9vw, 156px); height: auto; border-radius: 8px; background: #18272a; }
 .city-overview { display: block; width: 100%; height: auto; border-radius: 8px; background: #18272a; }
+.landmark-list { columns: 2; column-gap: 24px; padding-left: 21px; margin: 12px 0 0; color: #c8d4d1; font-size: 0.85rem; }
+.landmark-list li { break-inside: avoid; padding-bottom: 3px; }
+.landmark-list li::marker { color: #e8c482; }
 .toast, .save-status { position: absolute; z-index: 1; border-radius: 9px; padding: 9px 12px; color: var(--accent); }
 .toast { left: max(16px, 2.6vw); top: max(193px, 29vh); }
 .save-status { right: max(16px, 2.6vw); top: max(68px, 9.4vh); font-size: 0.875rem; }

@@ -21,9 +21,9 @@ static func step(state: Dictionary) -> Dictionary:
 	var track: float = state.get("track", 1.54)
 	var grips: Array = state.get("wheelGrips", [state.grip, state.grip, state.grip, state.grip])
 	var pace := absf(initial_speed)
-	var max_angle := lerpf(0.59, 0.14, smoothstep(4.0, 24.0, pace)) * float(state.get("steering", 1.0))
+	var max_angle := lerpf(0.70, 0.14, smoothstep(5.0, 24.0, pace)) * float(state.get("steering", 1.0))
 	var target := (float(state.left) - float(state.right)) * max_angle
-	var steering_rate := lerpf(11.0, 5.2, clampf(pace / 24.0, 0.0, 1.0))
+	var steering_rate := lerpf(17.0, 6.4, clampf(pace / 24.0, 0.0, 1.0))
 	var steer := lerpf(state.steer, target, 1.0 - exp(-steering_rate * dt))
 	var slope := tan(steer)
 	var corner := pace * pace * slope / wheelbase
@@ -59,7 +59,8 @@ static func step(state: Dictionary) -> Dictionary:
 			var load := axle_load * (0.5 + outward)
 			var grip: float = grips[axle * 2 + wheel]
 			var budget := grip * load * MAX_TYRE_ACCEL
-			var reserved := minf(absf(corner) * load, budget * (0.40 if emergency else 0.65))
+			var steering_share := 0.40 if emergency else 0.86 if drive_request > 0.0 else 0.65
+			var reserved := minf(absf(corner) * load, budget * steering_share)
 			var demand := brake_request * load * sqrt(grip)
 			if handbrake_only:
 				demand = 0.0 if axle == 0 else demand / axle_load

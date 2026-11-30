@@ -1,0 +1,9 @@
+City Kit (Suburban) and Nature Kit by Kenney
+https://kenney.nl/assets/city-kit-suburban
+https://kenney.nl/assets/nature-kit
+
+Creative Commons Zero 1.0 Universal (CC0)
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Selected house, foliage, grass, flower and obelisk meshes were converted
+to one GLB, normalized to unit bounds and recolored with vertex colors.

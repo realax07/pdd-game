@@ -31,6 +31,14 @@ func _initialize() -> void:
 		push_error("На скорости угол передних колёс должен уменьшаться, кузов должен крениться в повороте")
 		quit(1)
 		return
+	var crawling := _steered(base, 4.0)
+	var rear_radius: float = crawling.travel / crawling.turn
+	var beginning := base.duplicate()
+	beginning.merge({"speed": 4.0, "left": true, "dt": 0.12}, true)
+	if not (rear_radius > 3.0 and rear_radius < 3.45 and Motion.step(beginning).wheelAngle >= 0.56):
+		push_error("На малой скорости руль должен быстро набирать угол и давать компактный поворот")
+		quit(1)
+		return
 	if not _check_axles(base):
 		quit(1)
 		return
@@ -80,6 +88,7 @@ func _initialize() -> void:
 		return
 	print("Тормозной путь с 50 км/ч: рабочий %.2f м, экстренный %.2f м, рабочий на мокром %.2f м, экстренный на мокром %.2f м. Занос и восстановление: OK." %
 		[stopped_normal, stopped_emergency, stopped_normal_wet, stopped_wet])
+	print("Радиус задней оси седана на малой скорости: %.2f м" % rear_radius)
 	quit(0)
 
 func _check_axles(base: Dictionary) -> bool:

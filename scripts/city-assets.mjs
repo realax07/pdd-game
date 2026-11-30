@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { alongPath, blocks, districtBounds, parks, perimeter, riverBanks, riverDistance, riverOutline,
-  roadDistance, roadHeight, roundaboutOrigin, sidewalkHeight, sidewalkWidth, streets, surfaceAt } from '../game/district.mjs';
+import { alongPath, bankSegments, blocks, bridgeDecks, districtBounds, landmarks, makePath, parks, perimeter, riverBanks, riverDistance, riverOutline,
+  roadHeight, roundaboutOrigin, sidewalkHeight, sidewalkWidth, surfaceAt } from '../game/district.mjs';
+import { cityDressing } from './landscape-layout.mjs';
 import { project } from '../game/simulation.mjs';
 import { roundaboutLayout } from '../game/priority-driving.mjs';
 import { controlledCrossingLine } from '../game/crossing-driving.mjs';
@@ -374,28 +375,44 @@ function riverScenery(city) {
   riverBanks.forEach((bank, index) => {
     const inland = index ? 1 : -1;
     polygon(city, [...bank, ...bank.toReversed().map(({ x, z }) => ({ x: x + inland * 5.5, z }))], 0.005, stone);
-    for (const [i, a] of bank.slice(0, -1).entries()) {
-      const b = bank[i + 1];
-      const count = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 7);
-      const at = (t) => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
-      for (let j = 0; j < count; j++) {
-        if (roadDistance(at((j + 0.5) / count)) > sidewalkWidth + 1.1) rail(city, at(j / count), at((j + 1) / count), 0x405758, true);
-      }
-    }
   });
-  for (const bridge of streets.filter(({ id }) => id.endsWith('-bridge'))) {
-    const steps = Math.ceil(bridge.length / 3);
-    const wet = Array.from({ length: steps + 1 }, (_, i) => bridge.length * i / steps)
-      .filter((at) => riverDistance(alongPath(bridge, at)) < 5);
-    const begin = alongPath(bridge, wet[0]);
-    const end = alongPath(bridge, wet.at(-1));
+  const bankRuns = [];
+  for (const [a, b] of bankSegments()) {
+    const previous = bankRuns.at(-1)?.at(-1);
+    if (previous && Math.hypot(a.x - previous.x, a.z - previous.z) < 0.001) bankRuns.at(-1).push(b);
+    else bankRuns.push([a, b]);
+  }
+  for (const run of bankRuns) continuousRail(city, run, true);
+  for (const { street, points } of bridgeDecks()) {
     for (const side of [-1, 1]) {
-      const offset = side * (bridge.half + sidewalkWidth - 0.08);
-      const a = project(begin, offset, 0);
-      const b = project(end, offset, 0);
-      segment(city, a, b, 0.42, 0.34, -0.08, 0x7a807c);
-      rail(city, a, b, 0x445e5f);
+      const offset = side * (street.half + sidewalkWidth - 0.08);
+      const edge = points.map((p) => project(p, offset, 0));
+      continuousRail(city, edge, false);
     }
+  }
+}
+
+function continuousRail(parent, points, onBank) {
+  const path = makePath(points);
+  function ribbon(width, bottom, top, color) {
+    const rim = (side) => path.points.map((point, index) => {
+      const before = path.spans[Math.max(0, index - 1)].yaw;
+      const after = path.spans[Math.min(index, path.spans.length - 1)].yaw;
+      const scale = side * width / (2 * (1 + Math.cos(after - before)));
+      return { x: point.x - scale * (Math.cos(before) + Math.cos(after)),
+        z: point.z + scale * (Math.sin(before) + Math.sin(after)) };
+    });
+    const outline = [...rim(1), ...rim(-1).reverse()];
+    const ring = [...outline, outline[0]].map(({ x, z }) => [x, z]);
+    const cladding = new THREE.MeshStandardMaterial({ color, roughness: 0.87, side: THREE.DoubleSide });
+    polygon(parent, outline, top, cladding);
+    curbFaces(parent, [[ring]], bottom, top, cladding);
+  }
+  ribbon(onBank ? 0.32 : 0.42, onBank ? 0.005 : -0.23, onBank ? 0.315 : 0.075, onBank ? 0x83796b : 0x7a807c);
+  for (const y of [0.53, 0.95]) ribbon(0.065, y - 0.03, y + 0.03, 0x405758);
+  for (let distance = 0.7; distance < path.length; distance += 3.7) {
+    const { x, z } = alongPath(path, distance);
+    box(parent, 0.113, 1, 0.113, x, 0.55, z, 0x405758);
   }
 }
 
@@ -407,10 +424,9 @@ function segment(parent, a, b, width, height, y, color, shadows = false) {
   return beam;
 }
 
-function rail(parent, a, b, postColor, wall = false) {
+function rail(parent, a, b, postColor) {
   const length = Math.hypot(b.x - a.x, b.z - a.z);
-  if (wall) segment(parent, a, b, 0.32, 0.31, 0.16, 0x83796b);
-  for (const y of (wall ? [0.55, 0.97] : [0.45, 0.96])) segment(parent, a, b, 0.065, 0.064, y, postColor);
+  for (const y of [0.45, 0.96]) segment(parent, a, b, 0.065, 0.064, y, postColor);
   const posts = Math.max(1, Math.ceil(length / 3.7));
   for (let i = 0; i < posts; i++) {
     const t = i / posts;
@@ -505,6 +521,142 @@ function batchCityMeshes(root) {
   }
 }
 
+function pillar(parent, x, z, top, bottom, height, y, color, sides = 20) {
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(top, bottom, height, sides), material(color));
+  mesh.position.set(x, y, z);
+  mesh.castShadow = height > 2;
+  parent.add(mesh);
+}
+
+function fountain(parent, z, radius, golden = false) {
+  pillar(parent, 0, z, radius, radius, 0.26, 0.16, 0xa69c8b, 32);
+  disk(parent, 0, z, radius - 0.32, 0.299, 0x538894);
+  pillar(parent, 0, z, radius * 0.24, radius * 0.39, 0.82, 0.57, golden ? 0xc39443 : 0xb4a995);
+  disk(parent, 0, z, radius * 0.24, 1.0, 0x82adb9);
+  for (let i = 0; i < 8; i++) {
+    const angle = i * Math.PI / 4;
+    const x = Math.sin(angle) * radius * 0.67;
+    const dz = Math.cos(angle) * radius * 0.67;
+    const spray = new THREE.QuadraticBezierCurve3(new THREE.Vector3(x, 0.39, z + dz),
+      new THREE.Vector3(x * 0.68, golden ? 3.5 : 2.25, z + dz * 0.68), new THREE.Vector3(x * 0.25, 0.95, z + dz * 0.25));
+    parent.add(new THREE.Mesh(new THREE.TubeGeometry(spray, 8, 0.035, 4, false), material(0xa0cad3)));
+    if (golden) {
+      pillar(parent, x, z + dz, 0.21, 0.46, 0.62, 0.6, 0xc39443, 10);
+      const figure = human();
+      figure.position.set(x, 0.91, z + dz);
+      figure.rotation.y = angle + Math.PI;
+      figure.traverse((node) => { if (node.isMesh) node.material = material(0xcd9e46); });
+      parent.add(figure);
+    }
+  }
+}
+
+function garden(parent, width, depth) {
+  const stone = 0xc2b39a;
+  const clear = 8;
+  flat(parent, width, depth, 0, 0, 0.036, 0x849661);
+  flat(parent, clear, clear, 0, 0, 0.041, stone);
+  for (const side of [-1, 1]) {
+    const spanX = (width - clear) / 2 - 0.5;
+    const spanZ = (depth - clear) / 2 - 0.5;
+    flat(parent, spanX, 2.8, side * (clear / 2 + spanX / 2), 0, 0.041, stone);
+    flat(parent, 2.8, spanZ, 0, side * (clear / 2 + spanZ / 2), 0.041, stone);
+  }
+}
+
+function historicTower(parent, x, z, height, color) {
+  box(parent, 2.75, height, 2.75, x, height / 2, z, color, true);
+  box(parent, 3.1, 0.55, 3.1, x, height - 0.24, z, 0xba8c76);
+  pillar(parent, x, z, 0, 2.18, height * 0.56, height * 1.28, 0x455f52, 4);
+}
+
+function cathedralDome(parent, x, y, z, color) {
+  const form = new THREE.LatheGeometry([[0, 0], [0.72, 0], [1.17, 0.55], [1.24, 1.1], [0.76, 1.8],
+    [0.30, 2.36], [0.055, 2.81]].map(([r, h]) => new THREE.Vector2(r, h)), 16);
+  const dome = new THREE.Mesh(form, material(color));
+  dome.position.set(x, y, z);
+  dome.castShadow = true;
+  parent.add(dome);
+  box(parent, 0.05, 0.65, 0.05, x, y + 3.08, z, 0xbd9e61);
+  box(parent, 0.42, 0.06, 0.06, x, y + 3.17, z, 0xbd9e61);
+}
+
+function moscowLandmark(parent, site, props) {
+  const { width, depth, id } = site;
+  const frame = new THREE.Group();
+  frame.position.set(site.x, 0, site.z);
+  frame.rotation.y = site.yaw;
+  const red = 0x913e36;
+  const stone = 0xd7c6a1;
+  flat(frame, width, depth, 0, 0, 0.036, 0xb7a793);
+  switch (id) {
+    case 'kremlin': {
+      box(frame, 22, 3.3, 0.95, 0, 1.65, -6, red, true);
+      for (const x of [-11, 0, 11]) historicTower(frame, x, -6, x === 0 ? 8.2 : 5.5, red);
+      for (let x = -9; x < 10; x += 1.2) if (Math.abs(x) > 1.9) box(frame, 0.54, 0.53, 0.92, x, 3.56, -6, red);
+      box(frame, 9.2, 4.7, 6.7, -3, 2.4, 4, red, true);
+      box(frame, 9.4, 0.55, 6.9, -3, 4.65, 4, stone);
+      pillar(frame, -3, 4, 0.94, 1.12, 2.4, 6.0, stone, 8);
+      cathedralDome(frame, -3, 7.1, 4, 0x58775b);
+      for (const [j, [x, z]] of [[-6, 1.8], [0, 1.8], [-6, 6.2], [0, 6.2]].entries()) {
+        pillar(frame, x, z, 0.76, 0.85, 1.2, 5.4, stone, 8);
+        cathedralDome(frame, x, 6.0, z, [0xc9974b, 0x537597, 0x9a5145, 0x66855e][j]);
+      }
+      break;
+    }
+    case 'city':
+      for (const [x, z, w, d, h] of [[-10, -8, 9, 10, 41], [4, -9, 8, 11, 68], [12, 5, 7, 9, 49], [-7, 6, 11, 9, 32]]) {
+        box(frame, w, h, d, x, h / 2, z, 0x527985, true);
+        for (let y = 3; y < h - 0.8; y += 2.7) box(frame, w + 0.09, 0.12, d + 0.09, x, y, z, 0x9fbbbd);
+        box(frame, w - 1, 3, d - 1, x, h + 1.5, z, 0x435d66);
+      }
+      break;
+    case 'luzhniki': {
+      pillar(frame, 0, 0, 1, 1, 3.5, 1.75, 0xadaba2, 44);
+      frame.children.at(-1).scale.set(17, 1, 11.5);
+      const rim = new THREE.Mesh(new THREE.RingGeometry(0.73, 1, 56), material(0xc1b8a6));
+      rim.rotation.x = -Math.PI / 2;
+      rim.position.y = 4.05;
+      rim.scale.set(17.3, 12.2, 1);
+      frame.add(rim);
+      flat(frame, 20, 13.5, 0, 0, 3.56, 0x617d52);
+      flat(frame, 0.12, 12.8, 0, 0, 3.57, 0xe1dfcf);
+      break;
+    }
+    case 'ostankino':
+      pillar(frame, 0, 0, 1.39, 3.8, 15.5, 7.75, 0x9c9b92);
+      pillar(frame, 0, 0, 0.62, 1.38, 57, 44, 0xb8b7b0);
+      pillar(frame, 0, 0, 1.58, 1.45, 5.0, 52.5, 0x4f6977);
+      for (let j = 0; j < 8; j++) pillar(frame, 0, 0, 0.26, 0.36, 3.9, 73.5 + j * 3.9, j % 2 ? 0xe4e1cf : 0xaf544f, 10);
+      break;
+    case 'vdnh':
+      for (const x of [-5.5, -3.4, 3.4, 5.5]) pillar(frame, x, -13, 0.46, 0.58, 6.1, 3.05, stone, 10);
+      box(frame, 13, 1.45, 3.1, 0, 6.55, -13, stone, true);
+      pillar(frame, 0, -13, 0.03, 0.48, 3.5, 8.8, 0xbc9848, 10);
+      fountain(frame, 7.5, 4.9, true);
+      break;
+    case 'tsaritsyno':
+      box(frame, 15.2, 5.7, 7.0, 0, 2.85, -2.2, red, true);
+      box(frame, 15, 0.27, 7.2, 0, 4.95, -2.2, stone);
+      for (const x of [-7.5, 0, 7.5]) historicTower(frame, x, -2.2, x === 0 ? 8.4 : 6.8, red);
+      break;
+    case 'poklonnaya':
+      props.push({ ...site, model: 'Obelisk', width: 5.5, depth: 5.5, height: 32, y: 0.75 });
+      box(frame, 8, 0.72, 8, 0, 0.39, 0, stone);
+      for (const x of [-11, 11]) {
+        flat(frame, 5, 18, x, 3.5, 0.131, 0x708f99);
+        box(frame, 5.6, 0.12, 18.6, x, 0.065, 3.5, stone);
+      }
+      break;
+    default:
+      garden(frame, width, depth);
+      if (id === 'gorky') fountain(frame, 0, 4.5);
+      break;
+  }
+  cityLabel(frame, site.title.toUpperCase(), 0, 1.5, depth * 0.42, 0, Math.min(12.5, width * 0.46));
+  parent.add(frame);
+}
+
 export function buildCity(scene) {
   const city = new THREE.Group();
   const random = seeded(2483);
@@ -519,69 +671,48 @@ export function buildCity(scene) {
   riverScenery(city);
   perimeter.forEach((a, index) => {
     const b = perimeter[(index + 1) % perimeter.length];
-    if (riverDistance({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 }) > 0) rail(city, a, b, 0x777267);
+    const count = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 28);
+    const at = (t) => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+    for (let j = 0; j < count; j++) {
+      if ([j, j + 0.5, j + 1].every((sample) => riverDistance(at(sample / count)) > 1)) rail(city, at(j / count), at((j + 1) / count), 0x777267);
+    }
   });
   roadway(city, random);
   decorateRoundabout(city, roundaboutOrigin);
+  const { props, lamps, importedHouses } = cityDressing(random);
   for (const config of blocks) {
+    if (importedHouses.has(config)) continue;
     const floors = Math.max(1, Math.round(config.height / 3.05));
     const key = `${config.type}-${floors}`;
     if (!skin.has(key)) skin.set(key, facade(colors[config.type], random, floors, ['market', 'school', 'station'].includes(config.type)));
     cityBlock(city, config, skin.get(key));
   }
-  for (const park of parks) {
+  for (const [index, park] of parks.entries()) {
     const group = new THREE.Group();
     group.position.set(park.x, 0, park.z);
     group.rotation.y = park.yaw;
-    flat(group, park.width, park.depth, 0, 0, 0.031, park.type === 'square' ? 0xb7ad94 : 0x82925d);
-    flat(group, park.width - 4, 2.7, 0, 0, 0.035, 0xc4b6a1).rotateZ(0.1);
-    flat(group, 2.6, park.depth - 5, 0, 0, 0.036, 0xc4b6a1).rotateZ(0.19);
-    for (let i = 0; i < 10; i++) {
-      const dx = (random() > 0.5 ? 1 : -1) * (5 + random() * (park.width * 0.37 - 4));
-      const dz = (random() > 0.5 ? 1 : -1) * (5 + random() * (park.depth * 0.36 - 4));
-      tree(group, dx, dz, random);
+    garden(group, park.width, park.depth);
+    if (index % 3 === 0) fountain(group, 0, 2.9);
+    if (index % 3 === 1) {
+      box(group, 2.4, 0.64, 2.4, 0, 0.39, 0, 0xb2a392);
+      props.push({ ...park, model: 'Obelisk', width: 1.65, depth: 1.65, height: 4, y: 0.72 });
     }
-    const fountain = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.5, 0.3, 36), material(0xa89d8c));
-    fountain.position.y = 0.12;
-    group.add(fountain);
-    disk(group, 0, 0, 3.1, 0.275, 0x5a9398);
-    for (const x of [-8, 8]) {
-      box(group, 2.1, 0.09, 0.55, x, 0.48, 2.6, 0x6e503d);
-      box(group, 2.1, 0.32, 0.07, x, 0.73, 2.87, 0x785b45);
-      for (const leg of [-0.75, 0.75]) box(group, 0.09, 0.48, 0.51, x + leg, 0.27, 2.62, 0x4b5150);
+    for (const x of [-6.1, 6.1]) {
+      box(group, 2.1, 0.09, 0.55, x, 0.48, 3.25, 0x6e503d);
+      box(group, 2.1, 0.32, 0.07, x, 0.73, 3.52, 0x785b45);
+      for (const leg of [-0.75, 0.75]) box(group, 0.09, 0.48, 0.51, x + leg, 0.27, 3.25, 0x4b5150);
     }
     city.add(group);
   }
-  for (const street of streets) {
-    for (let d = 18; d < street.length - 14; d += (street.half >= 6 ? 24 : 31)) {
-      const p = alongPath(street, d);
-      const side = d % 3 < 1 ? -1 : 1;
-      const outside = project(p, side * (street.half + 2.12), 0);
-      const outer = project(p, side * (street.half + 5.0), 0);
-      if (roadDistance(outside) < 0.5 || riverDistance(outside) < 0) continue;
-      const height = street.half >= 6 ? 6.6 : 4.35;
-      box(city, 0.105, height, 0.105, outside.x, height / 2 + 0.08, outside.z, 0x59635d);
-      const inroad = project(p, side * (street.half + 0.34), 0);
-      segment(city, outside, inroad, 0.075, 0.08, height, 0x59635d);
-      box(city, 0.4, 0.12, 0.21, inroad.x, height - 0.03, inroad.z, 0x434c49);
-      if (random() > 0.38 && roadDistance(outer) > 2.9 && riverDistance(outer) > 3) tree(city, outer.x, outer.z, random);
-    }
+  for (const site of landmarks) moscowLandmark(city, site, props);
+  for (const { base, head, height } of lamps) {
+    box(city, 0.105, height, 0.105, base.x, height / 2 + 0.08, base.z, 0x59635d);
+    segment(city, base, head, 0.075, 0.08, height, 0x59635d);
+    box(city, 0.4, 0.12, 0.21, head.x, height - 0.03, head.z, 0x434c49);
   }
-  for (let i = 0; i < 148; i++) {
-    const x = -116 - random() * 258;
-    const z = -269 + random() * 558;
-    if (roadDistance({ x, z }) > 14) tree(city, x, z, random);
-  }
-  for (let i = 0; i < 480; i++) {
-    const x = minX + (maxX - minX) * random();
-    const z = minZ + (maxZ - minZ) * random();
-    if (riverDistance({ x, z }) > 9 && roadDistance({ x, z }) > 18) tree(city, x, z, random);
-  }
-  cityLabel(city, 'НАБЕРЕЖНАЯ', 137, 2.24, 57, -Math.PI / 2, 5.7);
-  box(city, 0.07, 2.2, 0.08, 137.05, 1.1, 55, 0x646d65);
-  box(city, 0.07, 2.2, 0.08, 137.05, 1.1, 59, 0x646d65);
   batchCityMeshes(city);
   scene.add(city);
+  return props;
 }
 
 function signMap(kind, limit) {

@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { alongPath, obstructionAt, perimeter, riverDistance, roadDistance, roundaboutOrigin, streets, surfaceAt, trafficRoutes } from '../game/district.mjs';
+import { bankSegments, blocks, bridgeDecks, landmarks, obstructionAt, parks, perimeter, plotIsClear,
+  riverDistance, roadDistance, roundaboutOrigin, sidewalkWidth, streets, surfaceAt, trafficRoutes } from '../game/district.mjs';
 import { markingStrip, roadMarkings } from '../game/road-markings.mjs';
 import { advanceCar, episodeVehicle, makeEpisode, measure, project, signalLights, startCar, tickEpisode, toggleLights, trainingOrigin } from '../game/simulation.mjs';
 import { advanceTraffic, createTraffic, mergeIntoTraffic, scriptedTraffic, trafficPose } from '../game/traffic.mjs';
 import { footprint, footprintsOverlap } from '../game/vehicle-collision.mjs';
 import { buildRoadPolygons } from '../server/road-geometry.mjs';
+import { parcelIndex } from '../game/parcels.mjs';
+import { cityDressing } from '../scripts/landscape-layout.mjs';
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -64,7 +67,7 @@ test('улицы разной ширины соединены с поворот�
   assert.equal(obstructionAt({ x: rail.x - 5, z: rail.z }), null);
 });
 
-test('обе стороны города соединены непрерывными дорогами через семь мостов', () => {
+test('МКАД, проспекты и старые кварталы соединены, все мосты проезжаются по своим полосам', () => {
   const connected = new Set(['market']);
   for (const node of connected) {
     for (const { from, to } of streets) {
@@ -73,14 +76,13 @@ test('обе стороны города соединены непрерывны
     }
   }
   assert.ok(streets.every(({ from, to }) => connected.has(from) && connected.has(to)));
-  assert.ok(streets.reduce((total, street) => total + street.length, 0) > 16_000);
-  const bridges = streets.filter(({ id }) => id.endsWith('-bridge'));
-  assert.equal(bridges.length, 7);
+  assert.ok(streets.reduce((total, street) => total + street.length, 0) > 50_000);
+  const bridges = bridgeDecks();
+  assert.equal(bridges.length, 16);
   const { asphalt } = buildRoadPolygons();
-  for (const bridge of bridges) {
+  for (const { street: bridge, points } of bridges) {
     let overWater = 0;
-    for (let at = 4; at < bridge.length - 4; at += 2) {
-      const center = alongPath(bridge, at);
+    for (const center of points) {
       if (riverDistance(center) > -2) continue;
       overWater++;
       for (const side of [-5.25, -1.83, 1.83, 5.25]) {
@@ -90,10 +92,42 @@ test('обе стороны города соединены непрерывны
         assert.equal(contains(asphalt, lane), true, bridge.id);
       }
     }
-    assert.ok(overWater > 20, bridge.id);
+    assert.ok(overWater > 6, bridge.id);
   }
   assert.equal(surfaceAt({ x: 198, z: 1 }).type, 'water');
   assert.equal(obstructionAt({ x: 198, z: 1 }), 'riverbank');
+});
+
+test('набережные обрываются у мостов, дома, парки и посадки занимают свободные участки', () => {
+  assert.equal(landmarks.length, 9);
+  const urbanSites = parcelIndex();
+  for (const plot of [...landmarks, ...parks, ...blocks]) {
+    assert.ok(plotIsClear(plot, 2.6));
+    assert.equal(urbanSites.intersects(plot), false);
+    urbanSites.add(plot);
+  }
+  for (const [a, b] of bankSegments()) {
+    for (const p of [a, { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 }, b]) {
+      assert.ok(Math.abs(riverDistance(p)) < 0.01);
+      assert.ok(roadDistance(p) > sidewalkWidth + 1);
+    }
+  }
+  let seed = 2483;
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  const { props, lamps, importedHouses } = cityDressing(random);
+  assert.ok(importedHouses.size >= 450);
+  assert.ok(lamps.length >= 600);
+  assert.ok(props.some(({ model }) => model.startsWith('Flowers')));
+  const buildings = parcelIndex();
+  for (const block of blocks) buildings.add(block);
+  for (const { base } of lamps) assert.equal(buildings.intersects({ ...base, width: 1.3, depth: 1.3 }), false);
+  const plants = parcelIndex();
+  for (const plot of props.filter(({ model }) => !model.startsWith('House'))) {
+    assert.ok(plotIsClear(plot, 2.9));
+    assert.equal(buildings.intersects(plot), false);
+    assert.equal(plants.intersects(plot), false);
+    plants.add(plot);
+  }
 });
 
 test('машина может переехать бордюр, меняет высоту и возвращается на дорогу', () => {

@@ -1,5 +1,7 @@
 import { roundaboutLayout } from './priority-driving.mjs';
 import { cityBoundary, expansionParks, newStreets, newTrafficLoops, outerNodes, riverSections } from './moscow-layout.mjs';
+import { landmarkParcels, suburbanLoops, suburbanNodes, suburbanStreets } from './greater-moscow.mjs';
+import { parcelIndex, parcelSamples } from './parcels.mjs';
 
 const point = ([x, z]) => ({ x, z });
 const mix = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
@@ -14,6 +16,7 @@ const nodes = Object.fromEntries(Object.entries({
   circle: [-228, 76], circleWest: [-305, 76], circleNorth: [-228, 159], circleEast: [-154, 76],
   hills: [-292, 188], observatory: [-174, 258], campus: [-94, 228], terrace: [7, 253], marina: [102, 206],
   ...outerNodes,
+  ...suburbanNodes,
 }).map(([id, position]) => [id, point(position)]));
 
 export const HALF_ROAD = 7.3;
@@ -66,6 +69,7 @@ const entries = [
   ['marina-drive', 'terrace', 'marina', 5.5, [[44, 246], [74, 228], [92, 216]]],
   ['marina-link', 'marina', 'court', 4.8, [[97, 174], [97, 149], [90, 126]]],
   ...newStreets,
+  ...suburbanStreets,
 ];
 
 function rounded(points, cut, closed = false) {
@@ -101,7 +105,7 @@ export const streets = entries.map(([id, from, to, half, via]) => {
   return { id, from, to, half, center, waypoints, ...makePath(rounded(waypoints, 9)) };
 });
 const streetById = new Map(streets.map((street) => [street.id, street]));
-const coreStreetCount = streets.length - newStreets.length;
+const coreStreetCount = streets.length - newStreets.length - suburbanStreets.length;
 
 export function alongPath(path, distance) {
   const clamped = clamp(distance, 0, path.length);
@@ -192,7 +196,7 @@ const centralBlocks = [
   [73, 192, 15, 13, 6, 'market', 0.12], [114, 174, 12, 17, 6, 'house', 0.23],
 ].map(([x, z, width, depth, height, type, yaw]) => ({ x, z, width, depth, height, type, yaw }));
 
-export const parks = [
+const parkCandidates = [
   { x: 72, z: -42, width: 42, depth: 26, yaw: -0.25, type: 'garden' },
   { x: 77, z: 64, width: 49, depth: 41, yaw: 0.28, type: 'park' },
   { x: -69, z: 9, width: 38, depth: 28, yaw: -0.21, type: 'square' },
@@ -242,6 +246,65 @@ export function roadDistance(p) {
   }
   return Math.max(edge, roundaboutLayout.inner - lengthBetween(p, roundaboutOrigin));
 }
+
+export function withinDistrict({ x, z }) {
+  let inside = false;
+  for (const [i, a] of perimeter.entries()) {
+    const b = perimeter[(i + 1) % perimeter.length];
+    if ((a.z > z) !== (b.z > z) && x < a.x + (b.x - a.x) * (z - a.z) / (b.z - a.z)) inside = !inside;
+  }
+  return inside;
+}
+
+export function plotIsClear(plot, roadMargin = 3.1) {
+  return parcelSamples(plot).every((p) => withinDistrict(p) && roadDistance(p) > roadMargin && riverDistance(p) > 2.4);
+}
+
+export function bankSegments() {
+  return riverBanks.flatMap((bank) => bank.slice(0, -1).flatMap((a, i) => {
+    const b = bank[i + 1];
+    const count = Math.ceil(lengthBetween(a, b) / 4);
+    return Array.from({ length: count }, (_, j) => [mix(a, b, j / count), mix(a, b, (j + 1) / count)])
+      .filter(([start, end]) => [start, mix(start, end, 0.5), end]
+        .every((p) => withinDistrict(p) && roadDistance(p) > sidewalkWidth + 1.15));
+  }));
+}
+
+export function bridgeDecks() {
+  return streets.flatMap((street) => {
+    const count = Math.ceil(street.length / 3);
+    const sections = [];
+    let deck;
+    for (let i = 0; i <= count; i++) {
+      const point = alongPath(street, street.length * i / count);
+      if (riverDistance(point) > 3.3) {
+        deck = null;
+      } else if (deck) {
+        deck.points.push(point);
+      } else {
+        deck = { street, points: [point] };
+        sections.push(deck);
+      }
+    }
+    return sections.filter(({ points }) => points.length > 2);
+  });
+}
+
+const parcels = parcelIndex();
+function reservePlots(candidates) {
+  return candidates.flatMap((candidate) => {
+    for (const scale of [1, 0.88, 0.74, 0.60]) {
+      const plot = { ...candidate, width: candidate.width * scale, depth: candidate.depth * scale };
+      if (plotIsClear(plot) && !parcels.intersects(plot, 2.4)) {
+        parcels.add(plot, 1);
+        return [plot];
+      }
+    }
+    return [];
+  });
+}
+export const landmarks = reservePlots(landmarkParcels);
+export const parks = reservePlots(parkCandidates);
 
 export function markedStreetAt(p) {
   let match = null;
@@ -296,14 +359,20 @@ function intersectsBuilding(p, radius) {
 function buildDistrictBlocks() {
   let seed = 64189;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
-  centralBlocks.forEach(recordBuilding);
-  const result = [...centralBlocks];
+  const result = [];
+  for (const block of centralBlocks) {
+    if (!plotIsClear(block, 2.7) || parcels.intersects(block, 0.5)) continue;
+    parcels.add(block, 0.65);
+    recordBuilding(block);
+    result.push(block);
+  }
   for (const street of streets.slice(coreStreetCount)) {
-    for (let distance = 22; distance < street.length - 24; distance += 25 + random() * 19) {
+    const outsideCenter = street.id.startsWith('mkad-') || Math.abs(street.waypoints[0].x) > 650 || Math.abs(street.waypoints[0].z) > 590;
+    for (let distance = 22; distance < street.length - 24; distance += (outsideCenter ? 45 : 25) + random() * 19) {
       const { x, z, yaw } = alongPath(street, distance);
       for (const side of [-1, 1]) {
         const business = x > 249 && x < 378 && z > -97 && z < 38;
-        const outer = street.id.startsWith('belt-');
+        const outer = outsideCenter || street.id.startsWith('belt-');
         if (random() < (outer ? 0.62 : 0.23)) continue;
         const type = business ? 'tower' : outer ? 'house' : ['brick', 'house', 'market', 'depot'][Math.floor(random() * 4)];
         const width = 13 + random() * 10;
@@ -311,12 +380,8 @@ function buildDistrictBlocks() {
         const height = business ? [32, 43, 56][Math.floor(random() * 3)] : [6, 9, 12, 15][Math.floor(random() * 4)];
         const offset = street.half + width / 2 + 7 + random() * 4;
         const block = { x: x + Math.cos(yaw) * side * offset, z: z - Math.sin(yaw) * side * offset, width, depth, height, type, yaw };
-        const corners = [-1, 0, 1].flatMap((u) => [-1, 0, 1].map((v) => ({
-          x: block.x + Math.cos(yaw) * u * width / 2 + Math.sin(yaw) * v * depth / 2,
-          z: block.z - Math.sin(yaw) * u * width / 2 + Math.cos(yaw) * v * depth / 2,
-        })));
-        if (corners.some((p) => roadDistance(p) < 3.4 || riverDistance(p) < 6.1 || intersectsBuilding(p, 2.1)
-          || parks.some((park) => Math.hypot(p.x - park.x, p.z - park.z) < Math.max(park.width, park.depth) * 0.58))) continue;
+        if (!plotIsClear(block, 3.4) || parcels.intersects(block, 1.1)) continue;
+        parcels.add(block, 0.65);
         recordBuilding(block);
         result.push(block);
       }
@@ -385,7 +450,7 @@ const originalTrafficLoops = [
   ['upper-terrace', 'marina-drive', 'marina-link', 'north-promenade', 'quay-approach', 'library', 'campus-lane'],
 ];
 export const urbanTrafficRouteCount = originalTrafficLoops.length;
-export const trafficRoutes = [...originalTrafficLoops, ...newTrafficLoops].map(districtLoop);
+export const trafficRoutes = [...originalTrafficLoops, ...newTrafficLoops, ...suburbanLoops].map(districtLoop);
 
 export const circleTrafficRoute = makePath(Array.from({ length: 121 }, (_, i) => {
   const angle = i * Math.PI / 60;

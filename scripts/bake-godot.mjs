@@ -43,8 +43,11 @@ async function bake(name, scene) {
 }
 
 const city = new THREE.Scene();
-buildCity(city);
+const props = buildCity(city);
 await bake('city', city);
+const round = (value) => Math.round(value * 1000) / 1000;
+await writeFile(new URL('landscape.json', destination), JSON.stringify(props.map(({ model, x, y = 0.041, z, yaw, width, height, depth }) =>
+  [model, ...[x, y, z, yaw, width, height, depth].map(round)])));
 
 const models = new THREE.Scene();
 models.add(...makeActorTemplates(), makeObstacle());

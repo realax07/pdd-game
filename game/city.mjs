@@ -45,8 +45,8 @@ export async function createWorld(canvas) {
   const cityFleetSize = fleet.length;
   const markers = new Map();
   const wheels = new Map();
-  const river = alongPath(streets.find(({ id }) => id === 'embankment'), 50);
-  const heading = { ...river, yaw: river.yaw + Math.PI };
+  const centralBridge = streets.find(({ id }) => id === 'central-bridge');
+  const heading = alongPath(centralBridge, centralBridge.length * 0.54);
   const hero = { ...project(heading, 1.85, 0), yaw: heading.yaw };
   const heroLook = project(hero, -2.35, 14);
   let circlePractice = false;
@@ -86,7 +86,7 @@ export async function createWorld(canvas) {
       if (active.readyToMerge) release();
     }
     const visibleFleet = circlePractice ? fleet.filter(isActive) : fleet;
-    const obstacles = [player, scripted, staticVehicle, train].filter(Boolean);
+    const obstacles = [player ?? hero, scripted, staticVehicle, train].filter(Boolean);
     const kind = episode?.scenario.id;
     const stoppage = ['signal', 'finishing-green', 'yellow-signal'].includes(kind) && ['red', 'yellow'].includes(episodeSignal(episode))
       || kind === 'traffic-officer' && officerPhase(episode.seconds) !== 'side';

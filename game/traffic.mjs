@@ -58,6 +58,7 @@ function follow(actor, others) {
   let target = actor.cruise;
   for (const other of others) {
     if (other.id === actor.id) continue;
+    if (Math.abs(actor.x - other.x) > 26 || Math.abs(actor.z - other.z) > 26) continue;
     const { side, along } = measure(actor, other);
     const width = ((actor.width ?? 1.94) + (other.width ?? 1.94)) / 2 + 0.16;
     if (along <= 0 || along > 22 || Math.abs(side) > width) continue;

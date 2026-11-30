@@ -1,6 +1,6 @@
 import { chooseScenario, describeResult, drivingScenarios, getScenario, ruleCaption, ruleLink, scenarios } from './catalog.mjs';
 import { createWorld } from './city.mjs';
-import { districtBounds, perimeter, riverOutline } from './district.mjs';
+import { districtBounds, landmarks, perimeter, riverOutline } from './district.mjs';
 import roadPolygons from './road-polygons.mjs';
 import { createDrivingCoach } from './driving-coach.mjs';
 import { defaultVehicle, validPaint, vehicleById, vehicles } from './vehicles.mjs';
@@ -215,6 +215,30 @@ function drawCityMap(ctx, car, episode) {
   ctx.scale(-scale, -scale);
   drawDistrict(ctx);
   ctx.restore();
+  const labels = [];
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '600 11px sans-serif';
+  for (const [index, landmark] of landmarks.entries()) {
+    const origin = [mapX(landmark.x), mapY(landmark.z)];
+    const offsets = [[0, 0], [15, -10], [-15, 10], [0, -21], [20, 13], [-20, -14]];
+    const [x, y] = offsets.map(([dx, dy]) => [origin[0] + dx, origin[1] + dy])
+      .find(([x, y]) => labels.every(([lx, ly]) => Math.hypot(lx - x, ly - y) > 16)) ?? origin;
+    labels.push([x, y]);
+    if (x !== origin[0] || y !== origin[1]) {
+      ctx.strokeStyle = '#e8c482';
+      ctx.beginPath();
+      ctx.moveTo(...origin);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#e8c482';
+    ctx.beginPath();
+    ctx.arc(x, y, 7.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#142329';
+    ctx.fillText(String(index + 1), x, y + 0.3);
+  }
   if (episode) {
     ctx.fillStyle = '#ffcf76';
     ctx.beginPath();
@@ -633,7 +657,8 @@ export async function mount(root, account, token) {
   }
 
   function cityMap() {
-    openDialog('map', `<h2>Карта города</h2><canvas class="city-overview" width="600" height="530" aria-label="Дороги, река и положение машины"></canvas>
+    openDialog('map', `<h2>Москва в миниатюре</h2><canvas class="city-overview" width="600" height="480" aria-label="Дороги, река, ориентиры и положение машины"></canvas>
+      <ol class="landmark-list">${landmarks.map(({ title }) => `<li>${title}</li>`).join('')}</ol>
       <div class="dialog-actions">${primary('resume', 'К поездке')}</div>`);
     drawCityMap(elements.dialog.querySelector('canvas').getContext('2d'), car, episode);
   }

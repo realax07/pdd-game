@@ -2,6 +2,7 @@ extends Node3D
 
 const Motion = preload("res://vehicle_motion.gd")
 const CarModels = preload("res://car_models.gd")
+const Landscape = preload("res://landscape.gd")
 const CityAsset = preload("res://generated/city.glb")
 const ModelAsset = preload("res://generated/models.glb")
 const SceneryAsset = preload("res://generated/scenery.glb")
@@ -39,6 +40,7 @@ var _native_motion := {"speed": 0.0, "steer": 0.0, "slip": 0.0}
 func _ready() -> void:
 	var streets: Node3D = CityAsset.instantiate()
 	add_child(streets)
+	Landscape.populate(streets)
 	var asphalt := streets.find_child("Asphalt", true, false) as MeshInstance3D
 	if asphalt:
 		_asphalt = asphalt.get_active_material(0).duplicate() as StandardMaterial3D
