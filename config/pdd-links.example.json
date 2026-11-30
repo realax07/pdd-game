@@ -1,0 +1,8 @@
+{
+  "templates": {
+    "rule": "/pdd/rules/{section}#point-{number}",
+    "sign": "/pdd/signs/{number}",
+    "marking": "/pdd/markings/{number}"
+  },
+  "overrides": {}
+}

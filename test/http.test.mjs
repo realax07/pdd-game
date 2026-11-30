@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
+import { ruleId, scenarios } from '../game/catalog.mjs';
+import { loadRuleLinks } from '../server/pdd-links.mjs';
 
 async function listen(server) {
   server.listen(0, '127.0.0.1');
@@ -14,12 +16,36 @@ async function listen(server) {
   return server.address().port;
 }
 
+test('конфиг ссылок допускает точный список и только пути на домене автошколы', async (test) => {
+  const folder = await mkdtemp(join(tmpdir(), 'pdd-links-check-'));
+  test.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, 'pdd-links.json');
+  const origin = new URL('https://school.example');
+  assert.deepEqual(await loadRuleLinks(undefined, origin), {});
+  const overrides = { 'rule:10.1': '/cabinet#/rules/10?point=10.1' };
+  await writeFile(file, JSON.stringify({ overrides }));
+  assert.deepEqual(await loadRuleLinks(file, origin), overrides);
+  for (const path of ['https://github.com/', '//other.example/', '/\\other.example/', '/..//other.example/']) {
+    await writeFile(file, JSON.stringify({ overrides: { 'rule:10.1': path } }));
+    await assert.rejects(loadRuleLinks(file, origin), /GAME_PDD_LINKS_FILE.*путь к статье/);
+  }
+});
+
 test('проверка автошколы, изоляция, повторная запись и отзыв токена', { timeout: 20_000 }, async (test) => {
   const folder = await mkdtemp(join(tmpdir(), 'pdd-game-check-'));
   test.after(() => rm(folder, { recursive: true, force: true }));
   const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
   await writeFile(join(folder, 'pdd.wasm'), wasm);
   await writeFile(join(folder, 'pdd.wasm.gz'), gzipSync(wasm));
+  const ruleLinksFile = join(folder, 'pdd-links.json');
+  await writeFile(ruleLinksFile, JSON.stringify({
+    templates: {
+      rule: '/cabinet#/rules/{section}?point={number}',
+      sign: '/pdd/signs/{number}',
+      marking: '/pdd/markings?number={number}&show=example',
+    },
+    overrides: { 'sign:2.4': '/pdd/priority/yield' },
+  }));
   const users = new Map([['fixture-token-a', 10], ['fixture-token-b', 20]]);
   let upstreamAvailable = true;
   const school = createServer((req, res) => {
@@ -36,7 +62,7 @@ test('проверка автошколы, изоляция, повторная 
   const process = spawn('node', ['server/main.mjs'], {
     env: { ...globalThis.process.env, NODE_ENV: 'production', GAME_AUTH_MODE: 'auto-school', GAME_HOST: '127.0.0.1',
       GAME_PORT: String(gamePort), GAME_BASE_PATH: '/game/', GAME_DB_PATH: join(folder, 'test.sqlite'), GAME_PUBLIC_ORIGIN: appOrigin,
-      AUTO_SCHOOL_API_BASE_URL: `http://127.0.0.1:${schoolPort}`, GAME_GODOT_BUILD: folder },
+      AUTO_SCHOOL_API_BASE_URL: `http://127.0.0.1:${schoolPort}`, GAME_GODOT_BUILD: folder, GAME_PDD_LINKS_FILE: ruleLinksFile },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   test.after(async () => {
@@ -60,6 +86,12 @@ test('проверка автошколы, изоляция, повторная 
   assert.equal((await read('api/session', { method: 'POST', token: 'fixture-token-a', origin: 'https://external.example' })).status, 403);
   const signedIn = await read('api/session', { method: 'POST', token: 'fixture-token-a' });
   assert.equal(signedIn.status, 200);
+  const { ruleLinks } = await signedIn.json();
+  assert.deepEqual(new Set(Object.keys(ruleLinks)), new Set(scenarios.flatMap(({ rules }) => rules.map(ruleId))));
+  assert.equal(ruleLinks['rule:13.11(1)'], '/cabinet#/rules/13?point=13.11%281%29');
+  assert.equal(ruleLinks[ruleId('2.4')], '/pdd/priority/yield');
+  assert.equal(ruleLinks[ruleId('3.24')], '/pdd/signs/3.24');
+  assert.equal(ruleLinks['marking:1.14.1'], '/pdd/markings?number=1.14.1&show=example');
   const cookieHeader = signedIn.headers.get('Set-Cookie');
   assert.match(cookieHeader, /Path=\/game\/; HttpOnly; SameSite=Lax; Secure/);
   const cookie = cookieHeader.split(';')[0];

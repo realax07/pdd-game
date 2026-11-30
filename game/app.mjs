@@ -1,4 +1,4 @@
-import { chooseScenario, describeResult, drivingScenarios, getScenario, ruleCaption, ruleLink, scenarios } from './catalog.mjs';
+import { chooseScenario, describeResult, drivingScenarios, getScenario, ruleCaption, ruleId, scenarios } from './catalog.mjs';
 import { createWorld } from './city.mjs';
 import { districtBounds, landmarks, perimeter, riverOutline } from './district.mjs';
 import roadPolygons from './road-polygons.mjs';
@@ -121,15 +121,6 @@ function getQueue(userId) {
   };
 }
 
-function resultsMarkup(rules) {
-  const groups = Map.groupBy(rules, ({ outcome, reason }) => `${outcome}\n${reason}`);
-  return [...groups.values()].map((group) => {
-    const [{ outcome, reason }] = group;
-    const links = group.map(({ rule }) => `<a href="${ruleLink(rule)}" target="_blank" rel="noopener noreferrer">${ruleCaption(rule)}</a>`);
-    return `<li class="rule-result"><span class="result-point ${outcome}"></span><div>${links.join(' · ')}<p>${reason}</p></div></li>`;
-  }).join('');
-}
-
 function mapPath(rings) {
   const path = new Path2D();
   for (const [first, ...rest] of rings) {
@@ -250,6 +241,22 @@ function drawCityMap(ctx, car, episode) {
 
 export async function mount(root, account, token) {
   root.innerHTML = layout;
+  const { ruleLinks = {} } = account;
+  const ruleMarkup = (rule) => {
+    const caption = ruleCaption(rule);
+    const href = ruleLinks[ruleId(rule)];
+    if (!href) return `<span>${caption}</span>`;
+    const escapedHref = href.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+    return `<a href="${escapedHref}" target="_blank" rel="noopener noreferrer">${caption}</a>`;
+  };
+  const resultsMarkup = (rules) => {
+    const groups = Map.groupBy(rules, ({ outcome, reason }) => `${outcome}\n${reason}`);
+    return [...groups.values()].map((group) => {
+      const [{ outcome, reason }] = group;
+      const labels = group.map(({ rule }) => ruleMarkup(rule));
+      return `<li class="rule-result"><span class="result-point ${outcome}"></span><div>${labels.join(' · ')}<p>${reason}</p></div></li>`;
+    }).join('');
+  };
   const request = (path, method = 'GET', payload) => apiRequest(path, method, payload, token);
   const find = (id) => root.querySelector(`#${id}`);
   const elements = Object.fromEntries([...root.querySelectorAll('[id]')].map((node) => [node.id, node]));
@@ -494,7 +501,7 @@ export async function mount(root, account, token) {
       if (!offset) {
         elements['stats-content'].innerHTML = `
           <div class="metrics"><div><span>Успешно</span><strong>${passed}</strong></div><div><span>С ошибками</span><strong>${failed}</strong></div><div><span>Доля успеха</span><strong>${percent(passed, failed)}</strong></div></div>
-          <section class="stats-box"><h2>По правилам</h2>${progress.summary.length ? `<ul class="summary">${progress.summary.map((row) => `<li><a href="${ruleLink(row.rule)}" target="_blank" rel="noopener noreferrer">${ruleCaption(row.rule)}</a><span>${row.passed} верно · ${row.failed} с ошибкой</span><strong>${percent(row.passed, row.failed)}</strong></li>`).join('')}</ul>` : '<p>Результаты появятся после первой оценённой ситуации.</p>'}</section>
+          <section class="stats-box"><h2>По правилам</h2>${progress.summary.length ? `<ul class="summary">${progress.summary.map((row) => `<li>${ruleMarkup(row.rule)}<span>${row.passed} верно · ${row.failed} с ошибкой</span><strong>${percent(row.passed, row.failed)}</strong></li>`).join('')}</ul>` : '<p>Результаты появятся после первой оценённой ситуации.</p>'}</section>
           <section class="stats-box"><h2>История попыток</h2><div id="history"></div><button id="more-results" class="button button-dark" data-action="more" hidden>Показать ещё</button></section>`;
       }
       const history = progress.history.map((row) => {

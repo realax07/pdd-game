@@ -8,6 +8,7 @@ import { MODES, getScenario } from '../game/catalog.mjs';
 import { vehicleById } from '../game/vehicles.mjs';
 import { districtBounds } from '../game/district.mjs';
 import { buildRoadPolygons } from './road-geometry.mjs';
+import { loadRuleLinks } from './pdd-links.mjs';
 import { openStore } from './store.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -34,11 +35,12 @@ if (!local && (env.GAME_AUTH_MODE !== 'auto-school' || !upstream || !env.GAME_PU
   throw new Error('Для запуска с автошколой укажите GAME_AUTH_MODE, GAME_PUBLIC_ORIGIN и AUTO_SCHOOL_API_BASE_URL.');
 }
 
+const ruleLinks = await loadRuleLinks(env.GAME_PDD_LINKS_FILE && resolve(root, env.GAME_PDD_LINKS_FILE), origin);
 process.umask(0o077);
 const store = openStore(resolve(root, env.GAME_DB_PATH ?? `.game-data/${local ? 'local' : 'production'}.sqlite`));
 const mime = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
 const assets = new Map([
-  ...['app', 'catalog', 'advanced-driving', 'priority-driving', 'decisions', 'rule-sources', 'markings', 'city', 'district', 'moscow-layout', 'greater-moscow', 'parcels', 'simulation', 'traffic', 'vehicle-collision', 'road-markings', 'scene-layout', 'driving-coach', 'braking', 'safety-rules', 'crossing-driving', 'vehicles'].map((name) => [`assets/${name}.mjs`, [`game/${name}.mjs`, 'js']]),
+  ...['app', 'catalog', 'advanced-driving', 'priority-driving', 'decisions', 'city', 'district', 'moscow-layout', 'greater-moscow', 'parcels', 'simulation', 'traffic', 'vehicle-collision', 'road-markings', 'scene-layout', 'driving-coach', 'braking', 'safety-rules', 'crossing-driving', 'vehicles'].map((name) => [`assets/${name}.mjs`, [`game/${name}.mjs`, 'js']]),
   ['assets/style.css', ['game/style.css', 'css']],
 ]);
 const godotDir = resolve(root, env.GAME_GODOT_BUILD ?? '.game-data/godot');
@@ -210,7 +212,7 @@ const server = createServer(async (request, response) => {
         const userId = await userFromSchool(token);
         store.deleteSession(idFromCookie(request));
         sendCookie(response, store.newSession(userId, local ? '' : token, Date.now() + sessionAge));
-        return json(response, 200, { userId, login, local });
+        return json(response, 200, { userId, login, local, ruleLinks });
       } catch (error) {
         if (error.status === 401) return json(response, 401, { error: error.message, login });
         throw error;

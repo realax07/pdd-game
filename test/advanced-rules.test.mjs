@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { drivingScenarios, ruleId, ruleLink, scenarios } from '../game/catalog.mjs';
+import { drivingScenarios, ruleId, scenarios } from '../game/catalog.mjs';
+import { paths, references } from '../game/rule-sources.mjs';
 import { episodeSignal, makeEpisode, project, railState, tickEpisode, trainingOrigin } from '../game/simulation.mjs';
 
 function prepare(scenarioId) {
@@ -129,7 +130,10 @@ test('у каждого упражнения есть исходная пози�
       const id = ruleId(rule);
       const entry = entries.get(id);
       assert.ok(entry?.scenarios.includes(scenario.id), `${scenario.id} / ${id}`);
-      if (entry.path) assert.ok(ruleLink(rule).includes(`#L${entry.line}-L${entry.endLine}`));
+      if (entry.path) {
+        const [path, line, endLine] = references[id];
+        assert.deepEqual([paths[path], line, endLine], [entry.path, entry.line, entry.endLine]);
+      }
       if (id.startsWith('rule:')) chapters.add(Number(id.slice(5).split('.')[0]));
     }
     if (scenario.format === 'decision') {

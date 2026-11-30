@@ -3,8 +3,6 @@ import { priorityDriving } from './priority-driving.mjs';
 import { safetyDriving } from './safety-rules.mjs';
 import { crossingDriving } from './crossing-driving.mjs';
 import { decisionScenarios } from './decisions.mjs';
-import { paths, references } from './rule-sources.mjs';
-import { markingReferences } from './markings.mjs';
 import { defaultVehicle } from './vehicles.mjs';
 
 export const CITY = 'first-city';
@@ -12,7 +10,6 @@ export const VEHICLE = defaultVehicle.id;
 export const MODES = ['free_drive', 'scenario_practice'];
 export const CATALOG_VERSION = 6;
 export const SOURCE_REVISION = '4e9cb985dfe035a589e41c60d6af93359561849f';
-export const SOURCE = `https://github.com/realax07/auto-school/tree/${SOURCE_REVISION}/content/pdd/pravila`;
 
 const originalDriving = [
   {
@@ -131,13 +128,4 @@ export function ruleId(rule) {
 export function ruleCaption(rule) {
   const [type, number] = ruleId(rule).split(':');
   return `${type === 'sign' ? 'Знак' : type === 'marking' ? 'Разметка' : 'ПДД'} ${number}`;
-}
-
-export function ruleLink(rule) {
-  const id = ruleId(rule);
-  if (markingReferences[id]) return markingReferences[id];
-  const ref = references[id];
-  if (!ref) return SOURCE;
-  const [path, line, end] = ref;
-  return `https://github.com/realax07/auto-school/blob/${SOURCE_REVISION}/${paths[path]}#L${line}-L${end}`;
 }
