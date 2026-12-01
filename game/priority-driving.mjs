@@ -1,3 +1,5 @@
+import { normalStoppingDistance, roadGrip } from './braking.mjs';
+
 export const roundaboutLayout = { inner: 8.1, outer: 17.9, lane: 13.5, entry: -18.3 };
 
 export const priorityDriving = [
@@ -17,6 +19,13 @@ export const priorityDriving = [
     instruction: 'Проедьте прямо. Ориентируйтесь на положение и жест регулировщика, даже когда светофор разрешает движение.',
     pass: 'Вы дождались разрешающего положения регулировщика и только затем проехали прямо.',
     fail: 'Со стороны груди или спины при опущенных либо разведённых руках проезд запрещён. Поднятая рука также запрещает движение в условиях этой попытки. Приоритет имеет сигнал регулировщика.',
+  },
+  {
+    id: 'officer-raised', title: 'Регулировщик поднимает руку на подъезде', category: 'Светофоры', location: 'junction',
+    startDistance: 34, rules: ['6.10', '6.13', '6.14'],
+    instruction: 'Следите за жестом регулировщика. Когда он поднимет руку, остановитесь перед стоп-линией, если для этого достаточно обычного торможения.',
+    pass: 'Вы учли жест регулировщика и возможность остановиться без экстренного торможения.',
+    fail: 'При поднятой руке нужно остановиться перед линией, когда это возможно без экстренного торможения.',
   },
   {
     id: 'tram-priority-drive', title: 'Трамвай на регулируемом перекрёстке', category: 'Маршрутный транспорт', location: 'junction',
@@ -73,6 +82,10 @@ export const priorityDriving = [
 ];
 
 export const officerPhase = (seconds) => seconds < 7.75 ? 'front' : seconds < 9.15 ? 'raised' : 'side';
+export function raisedHandPhase(episode) {
+  return episode.handRaisedAt !== undefined && episode.seconds - episode.handRaisedAt < 5.4 ? 'raised' : 'side';
+}
+
 export const finishingGreenAt = 5.5;
 
 export function circleActor(seconds) {
@@ -119,6 +132,18 @@ export function progressPriority(episode, state) {
     case 'traffic-officer':
       if (!episode.committed && straightLane && front >= -8.4 && forward) {
         if (officerPhase(episode.seconds) !== 'side') fail();
+        episode.committed = true;
+      }
+      if (episode.committed && straightLane && along >= 11) return finish();
+      break;
+    case 'officer-raised':
+      if (episode.handRaisedAt === undefined && straightLane && along >= episode.variant.raiseAlong) {
+        episode.handRaisedAt = episode.seconds;
+        episode.canContinueRaised = normalStoppingDistance(car.speed, car.vehicle?.brake, roadGrip(car.surface ?? 'road', false))
+          > Math.max(0, -8.4 - front) + 0.15;
+      }
+      if (!episode.committed && straightLane && front >= -8.4 && forward) {
+        if (raisedHandPhase(episode) === 'raised' && !episode.canContinueRaised) fail();
         episode.committed = true;
       }
       if (episode.committed && straightLane && along >= 11) return finish();

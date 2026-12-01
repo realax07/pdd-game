@@ -1,4 +1,5 @@
 import { alongPath, obstructionAt, riverDistance, streets, surfaceAt } from './district.mjs';
+import { controlledJunctions } from './junction-control.mjs';
 import { project } from './simulation.mjs';
 
 export const siteTypes = {
@@ -8,6 +9,8 @@ export const siteTypes = {
   openRail: { events: ['unbarred-rail', 'rail-queue'], twoWay: true, gap: 2 },
   busStop: { events: ['bus-departure-drive'] },
   speedZone: { events: [] },
+  signalJunction: { events: ['blocked-junction'] },
+  priorityJunction: { events: [] },
 };
 
 const rails = [
@@ -50,9 +53,10 @@ for (const street of streets) {
   index++;
 }
 
-export const roadSites = sites;
+export const roadSites = [...sites, ...controlledJunctions];
 
 export function siteApproaches(site) {
+  if (site.approaches) return site.approaches;
   const direction = site.direction ?? 1;
   const directions = siteTypes[site.kind].twoWay ? [1, -1] : [direction];
   return directions.map((heading) => ({
@@ -61,17 +65,26 @@ export function siteApproaches(site) {
   }));
 }
 
+export function approachEvents(site, approach) {
+  if (site.kind === 'signalJunction' && !approach.queue) return [];
+  return siteTypes[site.kind].events;
+}
+
 export const unboundEvents = ['white-cane', 'emergency-stop'];
 export const freeEvents = new Set([...Object.values(siteTypes).flatMap(({ events }) => events), ...unboundEvents]);
 
 export function supportsFreeEvent(id, position) {
   if (!freeEvents.has(id)) return false;
   if (unboundEvents.includes(id)) return true;
-  return roadSites.some((site) => siteTypes[site.kind].events.includes(id) && siteApproaches(site).some(({ origin }) =>
-    Math.hypot(origin.x - position.x, origin.z - position.z) < 0.01 && Math.cos(origin.yaw - position.yaw) > 0.999));
+  return roadSites.some((site) => siteApproaches(site).some((approach) => approachEvents(site, approach).includes(id)
+    && Math.hypot(approach.origin.x - position.x, approach.origin.z - position.z) < 0.01
+    && Math.cos(approach.origin.yaw - position.yaw) > 0.999));
 }
 
 export function siteClearance(site) {
+  if (site.approaches) return site.approaches.map(({ origin, half, line }) => ({
+    ...project(origin, half + 0.7, line), yaw: origin.yaw, width: 1.5, depth: 2,
+  }));
   if (site.kind.endsWith('Rail')) return [
     { ...site.origin, width: 130, depth: 6.5 },
     ...siteApproaches(site).flatMap(({ origin }) => [-27, -5.35].map((distance) => ({

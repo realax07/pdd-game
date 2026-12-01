@@ -272,26 +272,30 @@ func _show_markers(markers: Array) -> void:
 func _equipment_state(parts: Dictionary, state: Dictionary) -> void:
 	for entry in parts.get("MainSignal", []) + parts.get("ExitSignal", []):
 		var label: String = entry[0]
-		var number := int(label.right(1)) % 3
-		var active: int = state.get("exit" if label.begins_with("Exit") else "signal", -1)
+		var exit_signal := label.begins_with("ExitSignal")
+		var prefix := "ExitSignal" if exit_signal else "MainSignal"
+		# glTF imports can append a numeric suffix to a reused node name.
+		var number := label.substr(prefix.length(), 1).to_int() % 3
+		var active: int = state.get("exit" if exit_signal else "signal", -1)
 		var lamp: StandardMaterial3D = entry[1]
-		lamp.albedo_color = SIGNAL_COLORS[number] if number == active else Color("303938")
+		var lit: bool = number == active or (active == 3 and number < 2)
+		lamp.albedo_color = SIGNAL_COLORS[number] if lit else Color("303938")
 		lamp.emission = SIGNAL_COLORS[number]
 		lamp.emission_enabled = true
-		lamp.emission_energy_multiplier = 2.5 if number == active else 0.0
+		lamp.emission_energy_multiplier = 2.5 if lit else 0.0
 	var phase: String = state.get("officer", "side")
 	for entry in parts.get("Officer", []):
-		entry[1].rotation.y = PI * 0.5 if phase == "side" else PI
+		entry[1].rotation.y = PI * 0.5 if phase == "side" or state.get("officerFromSide", false) else PI
 	for entry in parts.get("Arm", []):
-		if entry[0] == "Arm0":
+		if String(entry[0]).begins_with("Arm0"):
 			entry[1].rotation.z = -PI if phase == "raised" else -PI * 0.5
 		else:
 			entry[1].rotation.z = 0.0 if phase == "raised" else PI * 0.5
 	var rail: Dictionary = state.get("rail", {})
 	for entry in parts.get("RailGate", []):
-		entry[1].rotation.z = 1.36 * (-1.0 if entry[0] == "RailGate0" else 1.0) * rail.get("raised", 1.0)
+		entry[1].rotation.z = 1.36 * (-1.0 if String(entry[0]).begins_with("RailGate0") else 1.0) * rail.get("raised", 1.0)
 	for entry in parts.get("RailSignal", []):
-		var active: bool = rail.get("red", false) and (int(entry[0].right(1)) + int(rail.flash)) % 2 == 0
+		var active: bool = rail.get("red", false) and (String(entry[0]).substr("RailSignal".length(), 1).to_int() + int(rail.flash)) % 2 == 0
 		entry[1].emission_enabled = active
 	for entry in parts.get("Train", []):
 		entry[1].visible = not rail.is_empty() and rail.trainSide > -62

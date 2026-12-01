@@ -2,6 +2,7 @@ import { streetAt } from './district.mjs';
 import { roadMarkings } from './road-markings.mjs';
 import { followingGap } from './safety-rules.mjs';
 import { roadSites, siteApproaches } from './road-sites.mjs';
+import { createJunctionObserver } from './junction-control.mjs';
 import { measure } from './simulation.mjs';
 
 const centerMarkings = Map.groupBy(roadMarkings.filter(({ type, offset }) => type === 'center' && offset >= 0), ({ street }) => street);
@@ -15,10 +16,17 @@ const signalPrompt = {
 const solidPrompt = { code: 'solid', text: 'Останьтесь в своей полосе. Встречный поток отделён сплошной.', rules: 'ПДД 9.1(1)' };
 const lineFailure = { code: 'line-crossed', text: 'Вы пересекли сплошную, отделяющую встречные полосы.', rules: 'ПДД 9.1(1)' };
 const speedFailure = { code: 'posted-speed', text: 'Вы превысили ограничение скорости под знаком.', rules: 'ПДД 10.1 · знак 3.24' };
+const junctionPrompts = {
+  'drive-red-signal': { code: 'red-signal', text: 'Остановитесь перед стоп-линией до зелёного сигнала.', rules: 'ПДД 6.2 и 6.13' },
+  'drive-yellow-signal': { code: 'yellow-signal', text: 'На жёлтый можно продолжить, если обычного торможения для остановки уже недостаточно.', rules: 'ПДД 6.2 и 6.14' },
+  'drive-stop-sign': { code: 'stop-sign', text: 'У знака STOP нужна полная остановка перед линией.', rules: 'Знак 2.5' },
+  'drive-junction-yield': { code: 'junction-yield', text: 'На въезде уступите транспорту на главной дороге.', rules: 'ПДД 13.9' },
+};
 const gapPrompt = { code: 'distance', text: 'Увеличьте дистанцию до автомобиля впереди.', rules: 'ПДД 9.10' };
 const lightsPrompt = { code: 'lights', text: 'Включите ближний свет.', rules: 'ПДД 19.5' };
 
 export function createDrivingCoach(observe = () => {}) {
+  const observeJunction = createJunctionObserver();
   let previous;
   let previousPaint;
   let armed = false;
@@ -31,7 +39,7 @@ export function createDrivingCoach(observe = () => {}) {
   let warningTime = 0;
   let closeTime = 0;
 
-  return function coach(car, vehicles, dt) {
+  return function coach(car, vehicles, dt, seconds = 0) {
     const moving = Math.abs(car.speed) > 0.05 && car.surface === 'road';
     const current = moving ? streetAt(car, previous) : null;
     const painted = current && centerMarkings.get(current.street)?.find(({ from, to }) => current.along > from && current.along < to);
@@ -93,6 +101,9 @@ export function createDrivingCoach(observe = () => {}) {
       speeding = true;
       emit('drive-posted-speed', speedFailure);
     }
+
+    const junctionError = observeJunction(car, vehicles, dt, seconds);
+    if (junctionError) emit(junctionError, junctionPrompts[junctionError]);
 
     if (!next && car.surface === 'road' && car.speed >= 3.2) {
       const sin = Math.sin(car.yaw);

@@ -228,11 +228,11 @@ test('автомобиль из эпизода сливается с обычн�
   assert.ok(merged.speed > 0);
 });
 
-test('трафик проходит общие перекрёстки без пересечения кузовов и длительной блокировки', () => {
+test('трафик проходит обычные и регулируемые перекрёстки без пересечения кузовов и длительной блокировки', () => {
   const actors = createTraffic();
   const stalledFrames = new Map(actors.map(({ id }) => [id, 0]));
   for (let frame = 0; frame < 6000; frame++) {
-    advanceTraffic(actors, [], 0.04);
+    advanceTraffic(actors, [], 0.04, frame * 0.04);
     const bodies = actors.map((actor) => footprint(actor));
     for (let i = 0; i < actors.length; i++) {
       const { id, speed } = actors[i];

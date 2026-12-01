@@ -19,6 +19,16 @@ export const safetyDriving = [
     },
   },
   {
+    id: 'red-yellow-signal', title: 'Красный и жёлтый одновременно', category: 'Светофоры', location: 'junction',
+    rules: ['6.2', '6.13', 'marking:1.12'],
+    instruction: 'Остановитесь перед стоп-линией. Дождитесь зелёного, даже если на светофоре уже горят красный и жёлтый одновременно.',
+    pass: 'Вы остались перед стоп-линией до включения зелёного и затем проехали перекрёсток.',
+    failures: {
+      red: ['Вы пересекли стоп-линию на красный сигнал.', ['6.2', '6.13', 'marking:1.12']],
+      'red-yellow': ['Красный и жёлтый одновременно предупреждают о скором включении зелёного. Движение ещё запрещено.', ['6.2', '6.13', 'marking:1.12']],
+    },
+  },
+  {
     id: 'following-gap', title: 'Безопасная дистанция в потоке', category: 'Расположение на дороге', location: 'street',
     rules: ['9.10'],
     instruction: 'Держитесь за автомобилем в своей полосе. Оставляйте место для торможения и не обгоняйте в этом упражнении.',
@@ -56,6 +66,11 @@ export function yellowSignal(episode) {
   return elapsed < 3 ? 'yellow' : elapsed < 7.5 ? 'red' : 'green';
 }
 
+export function redYellowSignal(episode) {
+  const change = episode.variant.redSeconds - 2;
+  return episode.seconds < change ? 'red' : episode.seconds < change + 2 ? 'red-yellow' : 'green';
+}
+
 export function evaluateSafety(episode, { along, side, front, kph, car, actor, forward, emergencyNeeded, dt, fail, finish }) {
   switch (episode.scenario.id) {
     case 'emergency-stop':
@@ -69,6 +84,16 @@ export function evaluateSafety(episode, { along, side, front, kph, car, actor, f
       } else episode.stopped = 0;
       if (along > barrierAt + 4) return finish('aborted');
       break;
+    case 'red-yellow-signal': {
+      const inLane = side > 0 && side < 7.3;
+      if (!episode.committed && inLane && front >= -8.4 && forward) {
+        const signal = redYellowSignal(episode);
+        if (signal !== 'green') fail(signal);
+        episode.committed = true;
+      }
+      if (episode.committed && inLane && along >= 11) return finish();
+      break;
+    }
     case 'yellow-signal': {
       const inLane = side > 0 && side < 7.3;
       if (episode.yellowAt === undefined && inLane && along >= -20.5) {

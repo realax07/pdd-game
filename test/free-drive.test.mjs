@@ -17,7 +17,9 @@ test('оборудование закреплено в координатах к
   for (const id of freeEvents) assert.ok(getScenario(id));
   for (const site of roadSites) {
     for (const { origin } of siteApproaches(site)) {
-      for (const side of [-8.35, 8.35]) assert.equal(surfaceAt(project(origin, side, 0)).type, 'sidewalk', site.id);
+      if (!site.approaches) {
+        for (const side of [-8.35, 8.35]) assert.equal(surfaceAt(project(origin, side, 0)).type, 'sidewalk', site.id);
+      }
       if (site.kind.endsWith('Rail')) {
         for (let side = -62; side <= 62; side += 1.4) {
           const point = project(origin, side, 0);
@@ -74,7 +76,7 @@ test('пропуск пешехода возможен вне ранее раз�
   const farSites = roadSites.filter(({ origin }) => Math.hypot(origin.x, origin.z) > 320);
   assert.ok(farSites.length);
   // Find a long street with an unequipped approach using the same street projection the player sees.
-  const unbound = roadSites.flatMap(({ street }) => street.spans).some((span) => {
+  const unbound = roadSites.flatMap(({ street }) => street?.spans ?? []).some((span) => {
     if (span.span < 150) return false;
     const pose = { x: span.from.x, z: span.from.z, yaw: span.yaw };
     for (let along = 10; along < span.span - 75; along += 10) {

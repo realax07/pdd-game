@@ -5,6 +5,7 @@ import roadPolygons from './road-polygons.mjs';
 import { createDrivingCoach } from './driving-coach.mjs';
 import { createEventPlanner } from './free-events.mjs';
 import { observations, observationRules } from './observations.mjs';
+import { junctionSignal } from './junction-control.mjs';
 import { roadSites, siteApproaches } from './road-sites.mjs';
 import { defaultVehicle, validPaint, vehicleById, vehicles } from './vehicles.mjs';
 import {
@@ -236,7 +237,7 @@ function drawCityMap(ctx, car, episode) {
   }
   for (const { kind, origin } of roadSites) {
     const x = mapX(origin.x), y = mapY(origin.z);
-    ctx.fillStyle = kind.endsWith('Rail') ? '#ff8e86' : kind === 'busStop' ? '#85c5ef' : kind === 'speedZone' ? '#d9afed' : '#f1f0df';
+    ctx.fillStyle = kind.endsWith('Junction') ? '#f6c577' : kind.endsWith('Rail') ? '#ff8e86' : kind === 'busStop' ? '#85c5ef' : kind === 'speedZone' ? '#d9afed' : '#f1f0df';
     ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
   }
   if (episode) {
@@ -696,7 +697,7 @@ export async function mount(root, account, token) {
 
   function cityMap() {
     openDialog('map', `<h2>Москва в миниатюре</h2><canvas class="city-overview" width="600" height="480" aria-label="Дороги, река, ориентиры и положение машины"></canvas>
-      <p class="map-legend"><span>Переходы</span><span>Переезды</span><span>Остановки</span><span>Ограничения скорости</span></p>
+      <p class="map-legend"><span>Переходы</span><span>Переезды</span><span>Остановки</span><span>Ограничения скорости</span><span>Перекрёстки</span></p>
       <ol class="landmark-list">${landmarks.map(({ title }) => `<li>${title}</li>`).join('')}</ol>
       <div class="dialog-actions">${primary('resume', 'К поездке')}</div>`);
     drawCityMap(elements.dialog.querySelector('canvas').getContext('2d'), car, episode);
@@ -771,7 +772,8 @@ export async function mount(root, account, token) {
       const vehicles = world.vehicles();
       advanceCar(car, keys, dt, vehicles, world.motion);
       throttle = !car.braking && (keys.gas || keys.reverse && car.speed < 0);
-      const warning = dt > 0 && (drive.mode === 'free_drive' || practice?.scenarioId === 'lane') ? coach(car, vehicles, dt) : null;
+      driveSeconds += dt;
+      const warning = dt > 0 && (drive.mode === 'free_drive' || practice?.scenarioId === 'lane') ? coach(car, vehicles, dt, driveSeconds) : null;
       if (warning !== lastWarning) {
         lastWarning = warning;
         elements['driving-warning'].hidden = !warning;
@@ -779,18 +781,22 @@ export async function mount(root, account, token) {
         elements['warning-rules'].textContent = warning?.rules ?? '';
       }
       cooldown = Math.max(0, cooldown - dt);
-      driveSeconds += dt;
       const travel = Math.abs(car.speed) * dt;
       driveDistance += travel;
       neutralDistance += travel;
+      const tick = (current) => {
+        const junction = current.site?.kind === 'signalJunction' ? current.site : null;
+        const axis = junction?.approaches[current.direction]?.axis;
+        return tickEpisode(current, car, dt, vehicles, junction && junctionSignal(junction, axis, driveSeconds));
+      };
       if (aftermath) {
-        tickEpisode(aftermath, car, dt, vehicles);
+        tick(aftermath);
         const { along, side } = measure(aftermath.origin, car);
         if (Math.hypot(along, side) > 76 || along > 52
           || (aftermath.scenario.id === 'emergency-stop' && aftermath.seconds > 18 && along < -36)) aftermath = null;
       }
       if (episode) {
-        const result = tickEpisode(episode, car, dt, vehicles);
+        const result = tick(episode);
         if (result) finish(result);
       }
       if (car.speed > 0.8) nextEpisode();
@@ -814,7 +820,7 @@ export async function mount(root, account, token) {
     }
     const view = input.has('KeyZ') ? 'left' : input.has('KeyX') ? 'right' : carView;
     if (world && (moving || now - lastDraw >= (car ? 90 : reduceMotion ? 800 : 0))) {
-      world.draw(car, episode ?? aftermath, view, now / 1000, car?.braking, moving || !car ? dt : 0, Boolean(moving), throttle);
+      world.draw(car, episode ?? aftermath, view, now / 1000, car?.braking, moving || !car ? dt : 0, Boolean(moving), throttle, car ? driveSeconds : now / 1000);
       lastDraw = now;
     }
     requestAnimationFrame(runFrame);

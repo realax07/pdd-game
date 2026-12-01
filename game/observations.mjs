@@ -15,6 +15,22 @@ export const observations = Object.fromEntries([
     id: 'drive-posted-speed', title: 'Превышение скорости под знаком', outcome: 'failed',
     rules: ['10.1', '3.24'], reason: 'Скорость на участке превысила ограничение, указанное на знаке.',
   },
+  {
+    id: 'drive-red-signal', title: 'Проезд на запрещающий сигнал', outcome: 'failed',
+    rules: ['6.2', '6.13', 'marking:1.12'], reason: 'Автомобиль пересёк стоп-линию на красный или на сочетание красного и жёлтого.',
+  },
+  {
+    id: 'drive-yellow-signal', title: 'Проезд на жёлтый при возможности остановиться', outcome: 'failed',
+    rules: ['6.2', '6.14'], reason: 'При включении жёлтого у автомобиля оставалось место для остановки без экстренного торможения.',
+  },
+  {
+    id: 'drive-stop-sign', title: 'Проезд знака STOP без остановки', outcome: 'failed',
+    rules: ['sign:2.5', 'marking:1.12'], reason: 'Автомобиль пересёк стоп-линию без полной остановки перед ней.',
+  },
+  {
+    id: 'drive-junction-yield', title: 'Выезд перед автомобилем на главной дороге', outcome: 'failed',
+    rules: ['13.9'], reason: 'Вы въехали на перекрёсток со второстепенной дороги, когда по главной приближался автомобиль.',
+  },
 ].map((definition) => [definition.id, definition]));
 
 export function observationRules(definition) {

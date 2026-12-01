@@ -1,9 +1,9 @@
 import { getScenario, variantOf } from './catalog.mjs';
-import { alongPath, streets, obstructionAt, roundaboutOrigin, start, surfaceAt, trainingStreet } from './district.mjs';
+import { alongPath, junctions, streets, obstructionAt, roundaboutOrigin, start, surfaceAt, trainingStreet } from './district.mjs';
 import { evaluateAdvanced } from './advanced-driving.mjs';
 import { busActor, circleActor, finishingGreenAt, progressPriority } from './priority-driving.mjs';
 import { footprint, movingFootprintsOverlap } from './vehicle-collision.mjs';
-import { barrierAt, evaluateSafety, yellowSignal } from './safety-rules.mjs';
+import { barrierAt, evaluateSafety, redYellowSignal, yellowSignal } from './safety-rules.mjs';
 import { controlledCrossingLine, crossingActor, crossingSignal, evaluateCrossing } from './crossing-driving.mjs';
 import { defaultVehicle } from './vehicles.mjs';
 import { emergencyDeceleration, emergencyPressureRate, handbrakeDeceleration, handbrakePressureRate,
@@ -150,8 +150,8 @@ export function trainingOrigin(id) {
     const freight = streets.find(({ id }) => id === 'freight-avenue');
     return alongPath(freight, 47);
   }
-  if (id === 'tram-priority-drive') return { x: 0, z: 0, yaw: 0 };
-  return getScenario(id).location === 'junction' ? START : trainingStreet;
+  const trainingJunction = junctions.find(({ id }) => id === 'market');
+  return getScenario(id).location === 'junction' ? { x: trainingJunction.x, z: trainingJunction.z, yaw: 0 } : trainingStreet;
 }
 
 export function makeEpisode({ id, scenarioId, origin, seed, site, direction, roadHalf, free = false }) {
@@ -164,9 +164,10 @@ export function makeEpisode({ id, scenarioId, origin, seed, site, direction, roa
 }
 
 export function episodeSignal(episode) {
+  if (episode.scenario.id === 'red-yellow-signal') return redYellowSignal(episode);
   if (episode.scenario.id === 'yellow-signal') return yellowSignal(episode);
   if (episode.scenario.id === 'pedestrian-green') return crossingSignal(episode);
-  if (['left', 'blocked-junction', 'traffic-officer', 'tram-priority-drive', 'second-light'].includes(episode.scenario.id)) return 'green';
+  if (['left', 'blocked-junction', 'traffic-officer', 'officer-raised', 'tram-priority-drive', 'second-light'].includes(episode.scenario.id)) return 'green';
   if (episode.scenario.id === 'finishing-green') return episode.seconds < finishingGreenAt ? 'red' : 'green';
   if (episode.scenario.id === 'flashing-junction') return 'flashing-yellow';
   if (episode.scenario.id === 'arrow-right') return 'red';
@@ -211,6 +212,13 @@ export function episodeActor(episode, t = episode.actorSeconds ?? episode.second
     case 'arrow-right':
       return { side: -28 + move, along: -1.8, yaw: episode.origin.yaw - Math.PI / 2, kind: 'car' };
     case 'blocked-junction':
+      if (episode.site?.boxed) {
+        const movingAt = episode.queueMovesAt ?? Infinity;
+        const motionTime = Math.max(0, t - movingAt);
+        const speed = Math.min(7, motionTime * 2.4);
+        const distance = motionTime <= 7 / 2.4 ? 1.2 * motionTime ** 2 : 7 ** 2 / 4.8 + (motionTime - 7 / 2.4) * 7;
+        return { side: 1.83, along: 10.1 + distance, yaw: episode.origin.yaw, kind: 'car', speed };
+      }
       return { side: episode.startedInLane > 3.55 ? 5.25 : 1.8,
         along: 11.8 + Math.max(0, t - episode.variant.redSeconds + 3) * 5.4, yaw: episode.origin.yaw, kind: 'car' };
     case 'left':
@@ -245,7 +253,7 @@ export function episodeResult(episode, preferred) {
   };
 }
 
-export function tickEpisode(episode, car, dt, traffic) {
+export function tickEpisode(episode, car, dt, traffic, activeSignal) {
   const { scenario, origin, variant } = episode;
   const { along, side } = measure(origin, car);
   episode.elapsed += dt;
@@ -261,6 +269,12 @@ export function tickEpisode(episode, car, dt, traffic) {
 
   const actorBefore = traffic && episodeVehicle(episode);
   const previousTime = episode.seconds;
+  if (episode.site?.boxed && scenario.id === 'blocked-junction') {
+    if (traffic) episode.queueVisible = traffic.some(({ id }) => id === episode.id);
+    if (activeSignal === 'green' && along > -23) {
+      episode.queueMovesAt ??= (episode.actorSeconds ?? previousTime) + 6.5 + (episode.seed % 4) * 0.6;
+    }
+  }
   if (episode.site && scenario.id === 'pedestrian-green' && previousTime === 0) {
     episode.canContinueOnYellow = normalStoppingDistance(car.speed, car.vehicle?.brake, roadGrip(car.surface ?? 'road', false))
       > Math.max(0, controlledCrossingLine - along - (car.length ?? 4.4) / 2) + 0.15;

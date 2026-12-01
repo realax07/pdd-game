@@ -6,6 +6,7 @@ import { cityDressing } from './landscape-layout.mjs';
 import { project } from '../game/simulation.mjs';
 import { roundaboutLayout } from '../game/priority-driving.mjs';
 import { controlledCrossingLine } from '../game/crossing-driving.mjs';
+import { controlledJunctions } from '../game/junction-control.mjs';
 import { siteTypes } from '../game/road-sites.mjs';
 import { markingStrip, roadMarkings } from '../game/road-markings.mjs';
 import { buildRoadPolygons } from '../server/road-geometry.mjs';
@@ -1006,8 +1007,8 @@ function crossing(parent, origin) {
   }
 }
 
-function trafficSignal(parent, origin, along, overhead = false, withArrow = false) {
-  const { x, z } = project(origin, 7.5, along);
+function trafficSignal(parent, origin, along, overhead = false, withArrow = false, side = 7.5) {
+  const { x, z } = project(origin, side, along);
   const frame = new THREE.Group();
   frame.position.set(x, 0, z);
   frame.rotation.y = origin.yaw;
@@ -1041,9 +1042,9 @@ function trafficSignal(parent, origin, along, overhead = false, withArrow = fals
   return bulbs;
 }
 
-function markStop(parent, origin, along) {
-  const line = project(origin, 3.6, along);
-  flat(parent, 6.9, 0.38, line.x, line.z, 0.049, 0xf5eedc).rotateZ(origin.yaw);
+function markStop(parent, origin, along, half = 7.3) {
+  const line = project(origin, half / 2, along);
+  flat(parent, half - 0.44, 0.38, line.x, line.z, 0.049, 0xf5eedc).rotateZ(origin.yaw);
 }
 
 function decorateRoundabout(parent, origin) {
@@ -1226,7 +1227,7 @@ export function makeScenery(scenario, variant) {
   const ephemeral = new THREE.Group();
   let bulbs = [];
   let exitBulbs = [];
-  if (['signal', 'left', 'flashing-junction', 'blocked-junction', 'arrow-right', 'traffic-officer', 'tram-priority-drive', 'finishing-green', 'second-light', 'yellow-signal'].includes(scenario.id)) {
+  if (['signal', 'left', 'flashing-junction', 'blocked-junction', 'arrow-right', 'traffic-officer', 'officer-raised', 'tram-priority-drive', 'finishing-green', 'second-light', 'yellow-signal', 'red-yellow-signal'].includes(scenario.id)) {
     const arrow = scenario.id === 'arrow-right';
     bulbs = trafficSignal(ephemeral, origin, -8.6, false, arrow);
     if (scenario.id !== 'second-light') bulbs = [...bulbs, ...trafficSignal(ephemeral, origin, 9.7, true, arrow)];
@@ -1240,7 +1241,7 @@ export function makeScenery(scenario, variant) {
     bulbs = trafficSignal(ephemeral, origin, controlledCrossingLine);
     markStop(ephemeral, origin, controlledCrossingLine);
   }
-  if (scenario.id === 'traffic-officer') {
+  if (['traffic-officer', 'officer-raised'].includes(scenario.id)) {
     const officer = officerModel();
     officer.name = 'Officer';
     officer.userData.arms.forEach((arm, i) => { arm.name = 'Arm' + i; });
@@ -1315,6 +1316,26 @@ export function makeSiteTemplates(limits) {
   }
   busStop(templates.busStop, origin);
   delete templates.speedZone;
+  delete templates.signalJunction;
+  delete templates.priorityJunction;
+  const hatching = new THREE.Group();
+  junctionBox(hatching, origin);
+  hatching.scale.set(1.2, 1, 1.2);
+  templates.junctionBox = hatching;
+  for (const site of controlledJunctions) {
+    for (const { id, half, sign, line } of site.approaches) {
+      const equipment = new THREE.Group();
+      if (sign) {
+        roadSign(equipment, origin, half + 0.7, line, sign);
+        if (sign === 'stop') markStop(equipment, origin, line, half);
+      } else {
+        const bulbs = trafficSignal(equipment, origin, line, true, false, half + 0.7);
+        bulbs.forEach((lamp, index) => { lamp.name = 'MainSignal' + index; });
+        markStop(equipment, origin, line, half);
+      }
+      templates[id.replace(':', '_')] = equipment;
+    }
+  }
   for (const limit of limits) {
     const group = new THREE.Group();
     roadSign(group, origin, 7.85, -18, 'speed', limit);

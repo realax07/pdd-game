@@ -94,6 +94,15 @@ export function evaluateAdvanced(episode, state) {
       if (episode.committed && onApproach && along >= 11) return finish();
       break;
     case 'blocked-junction':
+      if (episode.site?.boxed) {
+        if (onApproach && front >= -7.25 && !episode.committed && forward) {
+          if (episode.queueVisible === false) return finish('invalid');
+          if (Math.abs(actor.side - side) < 1.45 && actor.along - 2.35 - 7.25 < (car.length ?? 4.7) + 0.25) fail();
+          episode.committed = true;
+        }
+        if (episode.committed && along >= 11 && onApproach) return finish();
+        break;
+      }
       if (onApproach && front >= -7.1 && forward && !episode.committed) {
         if (actor.along < 14.2 && Math.abs(actor.side - side) < 2.3) fail();
         episode.committed = true;

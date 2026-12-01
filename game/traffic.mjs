@@ -1,4 +1,5 @@
 import { alongPath, circleTrafficRoute, junctions, nearestOnPath, trafficRoutes, urbanTrafficRouteCount } from './district.mjs';
+import { trafficControl } from './junction-control.mjs';
 import { episodeVehicle, measure, project } from './simulation.mjs';
 import { footprint, footprintsOverlap, movingFootprintsOverlap } from './vehicle-collision.mjs';
 
@@ -81,9 +82,10 @@ function routePose(actor, distance, weight = actor.merge?.weight ?? 0) {
   return pose;
 }
 
-function reserveIntersections(actors, targets) {
+function reserveIntersections(actors, targets, controls) {
   const approaches = new Map();
   actors.forEach((actor, index) => {
+    if (controls[index]?.waiting) return;
     for (const junction of routeJunctions.get(actor.route) ?? []) {
       const distance = junctionDistance(actor, junction);
       const remaining = distance - junction.clearance;
@@ -101,11 +103,12 @@ function reserveIntersections(actors, targets) {
   }
 }
 
-export function advanceTraffic(actors, obstacles, dt) {
+export function advanceTraffic(actors, obstacles, dt, seconds) {
   if (dt <= 0) return;
   const others = [...actors, ...obstacles];
-  const targets = actors.map((actor) => Math.max(0, follow(actor, others)));
-  reserveIntersections(actors, targets);
+  const controls = seconds === undefined ? [] : actors.map((actor) => trafficControl(actor, others, dt, seconds));
+  const targets = actors.map((actor, index) => Math.max(0, Math.min(follow(actor, others), controls[index]?.target ?? Infinity)));
+  reserveIntersections(actors, targets, controls);
   const occupied = others.map((actor) => footprint(actor));
   for (let index = 0; index < actors.length; index++) {
     const actor = actors[index];
@@ -138,7 +141,7 @@ export function scriptedTraffic(episode) {
     || (actor.along < -29 && id === 'left') || actor.along > 30);
   return {
     id: actor.id, x: actor.x, z: actor.z, yaw: actor.yaw,
-    speed, brake: episode.actorBraking || ['crosswalk-queue', 'rail-queue'].includes(id) && speed === 0,
+    speed, brake: episode.actorBraking || ['crosswalk-queue', 'rail-queue', 'blocked-junction'].includes(id) && speed === 0,
     readyToMerge, model: actor.kind === 'bus' ? 'bus' : 'crossover', color: 0xb67955,
     indicator: actor.indicator, ...(actor.length ? { length: actor.length, width: actor.width } : {}),
   };
