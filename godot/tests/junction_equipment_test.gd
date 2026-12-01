@@ -15,14 +15,14 @@ func _run() -> void:
 	root.add_child(city)
 	var markers: Node3D = city._scenery
 
-	for template in ["Site_square_0", "red_yellow_signal"]:
+	for template in ["Site_signal_7_30", "red_yellow_signal"]:
 		var model := markers.find_child(template, true, false) as Node3D
 		_require(model != null, "Missing template " + template)
 		if model == null:
 			continue
 		var parts: Dictionary = city._part_cache(model).parts
 		var lights: Array = parts.get("MainSignal", [])
-		_require(lights.size() == (3 if template == "Site_square_0" else 6), "Missing bulb in " + template)
+		_require(lights.size() == (3 if template == "Site_signal_7_30" else 6), "Missing bulb in " + template)
 		for phase in [0, 1, 2, 3]:
 			city._equipment_state(parts, {"signal": phase})
 			for light in lights:

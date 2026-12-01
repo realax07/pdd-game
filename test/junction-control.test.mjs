@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { obstructionAt, surfaceAt } from '../game/district.mjs';
+import { junctions, obstructionAt, streets, surfaceAt } from '../game/district.mjs';
 import { createEventPlanner } from '../game/free-events.mjs';
-import { controlledJunctions, createJunctionObserver, junctionSignal, trafficControl } from '../game/junction-control.mjs';
+import { approachOf, controlledJunctions, createJunctionObserver, junctionSignal, trafficControl } from '../game/junction-control.mjs';
 import { supportsFreeEvent } from '../game/road-sites.mjs';
 import { makeEpisode, project, startCar, tickEpisode, trainingOrigin } from '../game/simulation.mjs';
 
@@ -16,27 +16,46 @@ function carAt(arm, along, speed = 5, side = 1.8) {
   return { ...startCar(arm.origin), ...project(arm.origin, side, along), speed };
 }
 
-test('оборудование перекрёстков стоит на тротуарах, а стоп-линии лежат в пределах попутной проезжей части', () => {
+test('у каждого пересечения сети есть светофор и стоп-линия на всех входящих дорогах', () => {
+  const expected = junctions.filter(({ id }) => streets.filter(({ from, to }) => id === from || id === to).length >= 3);
+  assert.deepEqual(controlledJunctions.map(({ node }) => node), expected.map(({ id }) => id));
+  const armIDs = new Set();
   for (const site of controlledJunctions) {
-    assert.equal(site.approaches.length, 4);
-    for (const { origin, half, line } of site.approaches) {
+    const incident = streets.filter(({ from, to }) => site.node === from || site.node === to);
+    assert.deepEqual(site.approaches.map(({ street }) => street), incident);
+    for (const arm of site.approaches) {
+      const { id, origin, half, line } = arm;
+      assert.ok(!armIDs.has(id));
+      armIDs.add(id);
       const pole = project(origin, half + 0.7, line);
-      assert.equal(surfaceAt(pole).type, 'sidewalk', site.node);
-      assert.equal(obstructionAt(pole, 0.45), null, site.node);
-      for (const side of [0.3, half - 0.3]) assert.equal(surfaceAt(project(origin, side, line)).type, 'road', site.node);
+      assert.equal(surfaceAt(pole).type, 'sidewalk', id);
+      assert.equal(obstructionAt(pole, 0.45), null, id);
+      for (const side of [0.3, half - 0.3]) assert.equal(surfaceAt(project(origin, side, line)).type, 'road', id);
+      assert.equal(approachOf(carAt(arm, line - 5), 36)?.approach.id, id);
     }
   }
 });
 
-test('фазы двух осей не включают конфликтующие разрешающие сигналы', () => {
+test('фазы всех пересечений разводят конфликтующие направления, включая четыре въезда на круг', () => {
   const available = new Set(['green', 'yellow']);
-  for (const site of controlledJunctions.filter(({ kind }) => kind === 'signalJunction')) {
-    for (let seconds = 0; seconds < 100; seconds += 0.1) {
-      assert.ok(![0, 1].every((axis) => available.has(junctionSignal(site, axis, seconds))), site.node);
+  const ring = controlledJunctions.find(({ roundabout }) => roundabout);
+  assert.equal(ring.phases, 4);
+  assert.equal(ring.approaches.length, 4);
+  for (const site of controlledJunctions) {
+    const axes = [...new Set(site.approaches.map(({ axis }) => axis))];
+    for (let seconds = 0; seconds < 100; seconds += 0.25) {
+      assert.ok(axes.filter((axis) => available.has(junctionSignal(site, axis, seconds))).length <= 1, site.node);
     }
-    const phase = (time) => junctionSignal(site, 0, time - site.offset);
-    assert.deepEqual([15, 16, 19, 46, 48].map(phase), ['green', 'yellow', 'red', 'red-yellow', 'green']);
+    for (const axis of axes) {
+      const opposing = site.approaches.filter((arm) => arm.axis === axis);
+      assert.ok(opposing.length <= 2);
+      if (opposing.length === 2) assert.ok(Math.cos(opposing[0].approach - opposing[1].approach) < -0.94);
+      const phases = new Set(Array.from({ length: 75 }, (_, second) => junctionSignal(site, axis, second)));
+      assert.deepEqual(new Set(phases), new Set(['green', 'yellow', 'red', 'red-yellow']));
+    }
   }
+  const phase = (time) => junctionSignal(square, 0, time - square.offset);
+  assert.deepEqual([15, 16, 19, 46, 48].map(phase), ['green', 'yellow', 'red', 'red-yellow', 'green']);
 });
 
 test('красный и красно-жёлтый дают одну ошибку при пересечении линии, положение за линией не пересчитывается', () => {
@@ -62,25 +81,29 @@ test('на жёлтом учитывается возможность остан
   }
 });
 
-test('знак STOP требует полной остановки, второстепенный въезд требует уступить после неё', () => {
+test('знаки приоритета применяются при выключенном светофоре, а при зелёном действует сигнал', () => {
   const traffic = [carAt(major, -16, 9.2)];
-  const rolling = createJunctionObserver();
+  const dark = () => null;
+  const green = createJunctionObserver(() => 'green');
+  green(carAt(secondary, -15), traffic, 0.1, 1);
+  assert.equal(green(carAt(secondary, secondary.entry), traffic, 0.1, 1.1), null);
+  const rolling = createJunctionObserver(dark);
   rolling(carAt(secondary, -15), traffic, 0.1, 1);
   assert.equal(rolling(carAt(secondary, -10, 1), traffic, 0.1, 1.1), 'drive-stop-sign');
   for (const [vehicles, result] of [[traffic, 'drive-junction-yield'], [[], null]]) {
-    const observe = createJunctionObserver();
+    const observe = createJunctionObserver(dark);
     observe(carAt(secondary, -15), vehicles, 0.1, 1);
-    observe(carAt(secondary, -12.3, 0), vehicles, 0.3, 1.3);
-    assert.equal(observe(carAt(secondary, -10.6, 1), vehicles, 0.1, 1.4), null);
-    assert.equal(observe(carAt(secondary, -8, 1), vehicles, 0.1, 1.5), result);
+    observe(carAt(secondary, secondary.line - 3.1, 0), vehicles, 0.3, 1.3);
+    assert.equal(observe(carAt(secondary, secondary.line - 2, 1), vehicles, 0.1, 1.4), null);
+    assert.equal(observe(carAt(secondary, secondary.entry - 1.6, 1), vehicles, 0.1, 1.5), result);
   }
 });
 
 test('фоновый водитель останавливается по сигналу, а после стоп-линии продолжает освобождать перекрёсток', () => {
-  const car = carAt(approach, -12.2, 3.2);
+  const car = carAt(approach, approach.line - 2.8, 3.2);
   assert.ok(trafficControl(car, [], 0.1, 19)?.target < 1);
-  assert.equal(trafficControl(carAt(approach, -9.5), [], 0.1, 19), null);
-  assert.equal(trafficControl(carAt(approach, -12.2), [], 0.1, 1), null);
+  assert.equal(trafficControl(carAt(approach, approach.line - 1), [], 0.1, 19), null);
+  assert.equal(trafficControl(carAt(approach, approach.line - 2.8), [], 0.1, 1), null);
 });
 
 test('затор назначается только у постоянного размеченного перекрёстка и ожидает зелёного', () => {

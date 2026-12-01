@@ -3,17 +3,17 @@ import { episodeActor, episodeSignal, episodeVehicle, measure, project, railStat
 import { advanceTraffic, createTraffic, mergeIntoTraffic, scriptedTraffic } from './traffic.mjs';
 import { officerPhase, raisedHandPhase } from './priority-driving.mjs';
 import { footprint, footprintsOverlap } from './vehicle-collision.mjs';
-import { sceneryTemplate, vehicleTemplate } from './scene-layout.mjs';
+import { lessonJunctionSignals, sceneryTemplate, vehicleTemplate } from './scene-layout.mjs';
 import { defaultVehicle, vehicles } from './vehicles.mjs';
 import { controlledCrossingLine, schoolBus, unbarredRail, unbarredStop, zebraEdge } from './crossing-driving.mjs';
-import { junctionColor, junctionSignal } from './junction-control.mjs';
+import { junctionColor, junctionSignal, junctionTemplate } from './junction-control.mjs';
 import { roadSites, siteApproaches } from './road-sites.mjs';
 
 const tyreRadius = new Map(vehicles.map(({ model, tyreRadius }) => [model, tyreRadius]));
 const permanentMarkers = roadSites.flatMap((site) => {
   if (site.approaches) {
-    const equipment = site.approaches.map(({ origin, id, axis }) => ({ ...origin, key: id,
-      template: 'Site_' + id.replace(':', '_'), state: {}, site, axis }));
+    const equipment = site.approaches.map((approach) => ({ ...approach.lineOrigin, key: approach.id,
+      template: junctionTemplate(approach), state: {}, site, axis: approach.axis, street: approach.street.id }));
     if (site.boxed) equipment.push({ ...site.origin, key: site.id, template: 'Site_junctionBox', state: {} });
     return equipment;
   }
@@ -91,6 +91,11 @@ export async function createWorld(canvas) {
     return ![...fleet.filter(isActive), player].some((other) => other && footprintsOverlap(at, footprint(other)));
   }
 
+  function signalAt(site, axis, seconds) {
+    if (practice && (site.node === 'market' || circlePractice && site.roundabout)) return null;
+    return junctionSignal(site, axis, seconds);
+  }
+
   function updateTraffic(episode, player, dt, junctionTime) {
     const release = () => {
       fleet.push(mergeIntoTraffic(scripted));
@@ -129,7 +134,7 @@ export async function createWorld(canvas) {
       addStop(-1, controlledCrossingLine + 1.5);
     }
     if (episode?.site && kind === 'pedestrian' && pedestrian.side > -7.6) addStop(-1, -zebraEdge + 1.5);
-    advanceTraffic(visibleFleet, obstacles, dt, junctionTime);
+    advanceTraffic(visibleFleet, obstacles, dt, junctionTime, signalAt);
     if (player && fleet.length > cityFleetSize + 7) {
       const outOfView = fleet.findIndex((actor) => {
         if (actor.id.startsWith('traffic-')) return false;
@@ -272,18 +277,21 @@ export async function createWorld(canvas) {
       canvas.width = previousWidth = width;
       canvas.height = previousHeight = height;
     }
-    const visibleMarkers = permanentMarkers.filter(({ x, z }) =>
-      (x - pose.x) ** 2 + (z - pose.z) ** 2 < 475 ** 2).map(({ site, axis, ...marker }) => {
+    const visibleMarkers = permanentMarkers.flatMap(({ site, axis, street, ...marker }) => {
+      const radius = site ? 330 : 475;
+      if ((marker.x - pose.x) ** 2 + (marker.z - pose.z) ** 2 > radius ** 2) return [];
       if (site?.kind === 'signalJunction') {
-        return { ...marker, state: { signal: signals[junctionSignal(site, axis, junctionTime)] } };
+        const trainingSignal = practice && site.node === 'market' && street === 'boulevard' && lessonJunctionSignals.has(episode?.scenario.id);
+        const signal = signalAt(site, axis, junctionTime);
+        return trainingSignal ? [] : [{ ...marker, state: { signal: signals[signal] ?? -1 } }];
       }
       if (marker.key !== episode?.site?.id || !episode.shown) {
-        return marker.template === 'Site_signalCrossing' ? { ...marker, state: { signal: 2 } } : marker;
+        return [marker.template === 'Site_signalCrossing' ? { ...marker, state: { signal: 2 } } : marker];
       }
       const state = {};
       if (episode.site.kind === 'signalCrossing') state.signal = signals[episodeSignal(episode)];
       if (rail) state.rail = { ...rail, flash: Math.floor(time * 3.6) % 2, direction: episode.direction };
-      return { ...marker, state };
+      return [{ ...marker, state }];
     });
     bridge.snapshot = JSON.stringify({
       car, vehicles, interior, pedestrian, markers: [...visibleMarkers, ...markers.values()], wet, time,

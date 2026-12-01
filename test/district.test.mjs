@@ -140,15 +140,18 @@ test('набережные обрываются у мостов, дома, па�
   }
   let seed = 2483;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
-  const { props, lamps, importedHouses } = cityDressing(random);
-  assert.ok(importedHouses.size >= 450);
+  const { props, lamps, importedBuildings } = cityDressing(random);
+  assert.ok(importedBuildings.size >= 450);
   assert.ok(lamps.length >= 600);
   assert.ok(props.some(({ model }) => model.startsWith('Flowers')));
+  for (const name of ['BrickCorner', 'BrickRow', 'BrickBlock', 'BirchNarrow', 'BirchBroad', 'MapleRound', 'MapleBranching']) {
+    assert.ok(props.some(({ model }) => model === name), `На карте отсутствует ${name}`);
+  }
   const buildings = parcelIndex();
   for (const block of blocks) buildings.add(block);
   for (const { base } of lamps) assert.equal(buildings.intersects({ ...base, width: 1.3, depth: 1.3 }), false);
   const plants = parcelIndex();
-  for (const plot of props.filter(({ model }) => !model.startsWith('House'))) {
+  for (const plot of props.filter(({ type }) => !type)) {
     assert.ok(plotIsClear(plot, 2.9));
     assert.equal(buildings.intersects(plot), false);
     assert.equal(plants.intersects(plot), false);
@@ -228,7 +231,7 @@ test('автомобиль из эпизода сливается с обычн�
   assert.ok(merged.speed > 0);
 });
 
-test('трафик проходит обычные и регулируемые перекрёстки без пересечения кузовов и длительной блокировки', () => {
+test('трафик проходит регулируемые перекрёстки без пересечения кузовов и блокировок длиннее полного цикла', () => {
   const actors = createTraffic();
   const stalledFrames = new Map(actors.map(({ id }) => [id, 0]));
   for (let frame = 0; frame < 6000; frame++) {
@@ -237,7 +240,7 @@ test('трафик проходит обычные и регулируемые �
     for (let i = 0; i < actors.length; i++) {
       const { id, speed } = actors[i];
       const stopped = speed < 0.05 ? stalledFrames.get(id) + 1 : 0;
-      assert.ok(stopped < 1000, `${id} застрял на перекрёстке`);
+      assert.ok(stopped < 1825, `${id} застрял на перекрёстке`);
       stalledFrames.set(id, stopped);
       for (let j = i + 1; j < bodies.length; j++) {
         assert.equal(footprintsOverlap(bodies[i], bodies[j]), false, `Шаг ${frame}: ${id} и ${actors[j].id}`);

@@ -238,7 +238,8 @@ function drawCityMap(ctx, car, episode) {
   for (const { kind, origin } of roadSites) {
     const x = mapX(origin.x), y = mapY(origin.z);
     ctx.fillStyle = kind.endsWith('Junction') ? '#f6c577' : kind.endsWith('Rail') ? '#ff8e86' : kind === 'busStop' ? '#85c5ef' : kind === 'speedZone' ? '#d9afed' : '#f1f0df';
-    ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+    const size = kind.endsWith('Junction') ? 2 : 3;
+    ctx.fillRect(x - size / 2, y - size / 2, size, size);
   }
   if (episode) {
     ctx.fillStyle = '#ffcf76';

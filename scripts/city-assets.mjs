@@ -6,7 +6,8 @@ import { cityDressing } from './landscape-layout.mjs';
 import { project } from '../game/simulation.mjs';
 import { roundaboutLayout } from '../game/priority-driving.mjs';
 import { controlledCrossingLine } from '../game/crossing-driving.mjs';
-import { controlledJunctions } from '../game/junction-control.mjs';
+import { lessonJunctionSignals } from '../game/scene-layout.mjs';
+import { controlledJunctions, junctionTemplate } from '../game/junction-control.mjs';
 import { siteTypes } from '../game/road-sites.mjs';
 import { markingStrip, roadMarkings } from '../game/road-markings.mjs';
 import { buildRoadPolygons } from '../server/road-geometry.mjs';
@@ -292,17 +293,6 @@ function driverCabin() {
 
 const trunk = new THREE.CylinderGeometry(0.18, 0.28, 3.1, 8);
 const canopy = new THREE.IcosahedronGeometry(2.6, 1);
-
-function tree(parent, x, z, random) {
-  const bark = new THREE.Mesh(trunk, material(0x7e6753));
-  bark.position.set(x, 1.65, z);
-  const leaves = new THREE.Mesh(canopy, material(random() < 0.55 ? 0x536c4d : 0x6a7749));
-  leaves.position.set(x, 4.3, z);
-  leaves.rotation.y = random() * Math.PI;
-  leaves.scale.set(0.8 + random() * 0.35, 1.16, 0.81);
-  leaves.castShadow = true;
-  parent.add(bark, leaves);
-}
 
 function groundMesh(parent, vertices, faces, surface) {
   const geometry = new THREE.BufferGeometry();
@@ -710,9 +700,11 @@ export function buildCity(scene) {
   });
   roadway(city, random);
   decorateRoundabout(city, roundaboutOrigin);
-  const { props, lamps, importedHouses } = cityDressing(random);
+  const { props, lamps, importedBuildings } = cityDressing(random);
+  props.push({ x: roundaboutOrigin.x - 1.5, z: roundaboutOrigin.z + 0.8, yaw: 0.24, y: 0.32,
+    model: 'BirchBroad', width: 5.2, depth: 5.1, height: 7.3 });
   for (const config of blocks) {
-    if (importedHouses.has(config)) continue;
+    if (importedBuildings.has(config)) continue;
     const floors = Math.max(1, Math.round(config.height / 3.05));
     const key = `${config.type}-${floors}`;
     if (!skin.has(key)) skin.set(key, facade(colors[config.type], random, floors, ['market', 'school', 'station'].includes(config.type)));
@@ -1053,8 +1045,6 @@ function decorateRoundabout(parent, origin) {
   ring.rotation.x = -Math.PI / 2;
   ring.position.set(origin.x, roadHeight + 0.013, origin.z);
   parent.add(ring);
-  const random = seeded(118003);
-  tree(parent, origin.x - 1.5, origin.z + 0.8, random);
   for (let index = 0; index < 10; index++) {
     const angle = index * Math.PI / 5;
     const plant = new THREE.Mesh(new THREE.IcosahedronGeometry(0.78, 1), material(index % 2 ? 0x708156 : 0x4a6955));
@@ -1227,7 +1217,7 @@ export function makeScenery(scenario, variant) {
   const ephemeral = new THREE.Group();
   let bulbs = [];
   let exitBulbs = [];
-  if (['signal', 'left', 'flashing-junction', 'blocked-junction', 'arrow-right', 'traffic-officer', 'officer-raised', 'tram-priority-drive', 'finishing-green', 'second-light', 'yellow-signal', 'red-yellow-signal'].includes(scenario.id)) {
+  if (lessonJunctionSignals.has(scenario.id)) {
     const arrow = scenario.id === 'arrow-right';
     bulbs = trafficSignal(ephemeral, origin, -8.6, false, arrow);
     if (scenario.id !== 'second-light') bulbs = [...bulbs, ...trafficSignal(ephemeral, origin, 9.7, true, arrow)];
@@ -1317,23 +1307,21 @@ export function makeSiteTemplates(limits) {
   busStop(templates.busStop, origin);
   delete templates.speedZone;
   delete templates.signalJunction;
-  delete templates.priorityJunction;
   const hatching = new THREE.Group();
   junctionBox(hatching, origin);
   hatching.scale.set(1.2, 1, 1.2);
   templates.junctionBox = hatching;
   for (const site of controlledJunctions) {
-    for (const { id, half, sign, line } of site.approaches) {
+    for (const approach of site.approaches) {
+      const { half, sign } = approach;
+      const name = junctionTemplate(approach).slice('Site_'.length);
+      if (templates[name]) continue;
       const equipment = new THREE.Group();
-      if (sign) {
-        roadSign(equipment, origin, half + 0.7, line, sign);
-        if (sign === 'stop') markStop(equipment, origin, line, half);
-      } else {
-        const bulbs = trafficSignal(equipment, origin, line, true, false, half + 0.7);
-        bulbs.forEach((lamp, index) => { lamp.name = 'MainSignal' + index; });
-        markStop(equipment, origin, line, half);
-      }
-      templates[id.replace(':', '_')] = equipment;
+      const bulbs = trafficSignal(equipment, origin, 0, half >= 6.4, false, half + 0.7);
+      bulbs.forEach((lamp, index) => { lamp.name = 'MainSignal' + index; });
+      markStop(equipment, origin, 0, half);
+      if (sign) roadSign(equipment, origin, half + 0.7, -1.65, sign);
+      templates[name] = equipment;
     }
   }
   for (const limit of limits) {

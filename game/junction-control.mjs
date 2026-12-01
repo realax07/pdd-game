@@ -1,70 +1,125 @@
-import { junctions, obstructionAt, riverDistance, streets, surfaceAt } from './district.mjs';
+import { alongPath, junctions, obstructionAt, riverDistance, roadDistance, streets, surfaceAt } from './district.mjs';
 import { normalStoppingDistance, roadGrip } from './braking.mjs';
 import { measure, project } from './simulation.mjs';
 
-const placements = [
-  { node: 'square', main: 'station', signals: true, boxed: true, offset: 5 },
-  { node: 'outerWest', main: 'belt-west-lower', signals: true, offset: 13 },
-  { node: 'easternParks', main: 'volgogradsky', signals: true, boxed: true, offset: 25 },
-  { node: 'north', main: 'market-street', secondary: 'stop' },
-  { node: 'observatory', main: 'university-radial', secondary: 'yield' },
-  { node: 'northBridgeEast', main: 'northern-bridge', secondary: 'yield' },
-];
+const settings = {
+  square: { main: 'station', boxed: true, offset: 5 },
+  outerWest: { main: 'belt-west-lower', offset: 13 },
+  easternParks: { main: 'volgogradsky', boxed: true, offset: 25 },
+  north: { main: 'market-street', secondary: 'stop' },
+  observatory: { main: 'university-radial', secondary: 'yield' },
+  northBridgeEast: { main: 'northern-bridge', secondary: 'yield' },
+};
 
-export const controlledJunctions = placements.map(({ node, main, signals, boxed, offset, secondary }) => {
-  const { x, z } = junctions.find(({ id }) => id === node);
-  const arms = streets.filter(({ from, to }) => from === node || to === node).map((street) => {
-    const out = street.from === node;
-    const edge = out ? street.spans[0] : street.spans.at(-1);
-    const yaw = edge.yaw + (out ? Math.PI : 0);
-    return { street, origin: { x, z, yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)) }, straight: edge.span, half: street.half };
-  });
-  const primary = arms.find(({ street }) => street.id === main);
+const incidentStreets = new Map(junctions.map(({ id }) =>
+  [id, streets.filter(({ from, to }) => from === id || to === id)]));
+const yellowSeconds = 3;
+const clearanceSeconds = 5;
+
+function incomingArm(node, street) {
+  const out = street.from === node.id;
+  const edge = out ? street.spans[0] : street.spans.at(-1);
+  const inward = (yaw) => Math.atan2(Math.sin(yaw + (out ? Math.PI : 0)), Math.cos(yaw + (out ? Math.PI : 0)));
+  const yaw = inward(edge.yaw);
+  const half = street.half;
+  const first = node.id === 'circle' ? node.radius + 2.3 : Math.max(5.5, Math.min(9, node.radius + 0.6));
+  const last = Math.min(street.length * 0.47, first + 45);
+  for (let distance = first; distance <= last; distance += 0.5) {
+    const point = alongPath(street, out ? distance : street.length - distance);
+    const lineOrigin = { ...point, yaw: inward(point.yaw) };
+    const pole = project(lineOrigin, half + 0.7, 0);
+    if (surfaceAt(pole).type !== 'sidewalk' || obstructionAt(pole, 0.5) || riverDistance(pole) < 1.8) continue;
+    if ([0.26, half * 0.5, half - 0.27].some((side) => roadDistance(project(lineOrigin, side, 0)) > -0.02)) continue;
+    if ([half + 0.36, half + 0.7].some((side) => surfaceAt(project(lineOrigin, side, -1)).type === 'road')) continue;
+    const origin = { ...project(lineOrigin, 0, distance), yaw: lineOrigin.yaw };
+    return { street, origin, lineOrigin, approach: yaw, line: -distance, straight: edge.span, half };
+  }
+  throw new Error(`У перекрёстка ${node.id} нет места для светофора на улице ${street.id}.`);
+}
+
+function groupApproaches(arms, primary, roundabout) {
+  const available = new Set([primary, ...arms]);
+  const groups = [];
+  while (available.size) {
+    const first = available.values().next().value;
+    available.delete(first);
+    const opposite = roundabout ? undefined : [...available]
+      .filter((other) => Math.cos(first.approach - other.approach) < -0.94)
+      .sort((a, b) => Math.cos(first.approach - a.approach) - Math.cos(first.approach - b.approach))[0];
+    if (opposite) available.delete(opposite);
+    groups.push(opposite ? [first, opposite] : [first]);
+  }
+  return groups;
+}
+
+export const controlledJunctions = junctions.filter(({ id }) => incidentStreets.get(id).length >= 3).map((node, index) => {
+  const { main, boxed, offset, secondary } = settings[node.id] ?? {};
+  const arms = incidentStreets.get(node.id).map((street) => incomingArm(node, street));
+  const primary = arms.find(({ street }) => street.id === main) ?? arms.reduce((a, b) => a.half >= b.half ? a : b);
+  const roundabout = node.id === 'circle';
+  const groups = groupApproaches(arms, primary, roundabout);
+  const opposingFor = (arm) => arms.find((other) => Math.cos(other.approach - arm.approach) < -0.97);
   const approaches = arms.map((arm, direction) => {
-    const axis = Math.abs(Math.cos(arm.origin.yaw - primary.origin.yaw)) > 0.8 ? 0 : 1;
-    const distances = [9, 10, 11, 12, 13, 14, 15, 16];
-    const distance = distances.find((at) => {
-      const pole = project(arm.origin, arm.half + 0.7, -at);
-      return surfaceAt(pole).type === 'sidewalk' && !obstructionAt(pole, 0.55) && riverDistance(pole) > 2;
-    });
-    if (!distance) throw new Error(`У перекрёстка ${node} нет места для оборудования на ${arm.street.id}.`);
-    const exit = arms.find((other) => Math.cos(other.origin.yaw - arm.origin.yaw) < -0.97);
-    const entry = -Math.max(...arms.filter((other) => Math.abs(Math.cos(other.origin.yaw - arm.origin.yaw)) < 0.6)
-      .map((other) => other.half / Math.abs(Math.sin(other.origin.yaw - arm.origin.yaw))));
-    return { ...arm, id: `${node}:${direction}`, direction, axis, line: -distance, entry,
-      sign: signals ? null : axis === 0 ? 'main' : secondary,
-      queue: Boolean(boxed && arm.straight >= 30 && exit?.straight >= 24) };
+    const axis = groups.findIndex((group) => group.includes(arm));
+    const conflict = arms.filter((other) => Math.abs(Math.cos(other.approach - arm.approach)) < 0.86);
+    const entryWidth = Math.max(node.radius, ...conflict.map((other) => other.half / Math.abs(Math.sin(other.approach - arm.approach))));
+    const entry = Math.min(-entryWidth * (roundabout ? 1 : 0.94), arm.line + 1);
+    return { ...arm, id: `${node.id}:${direction}`, direction, axis, entry,
+      sign: secondary ? axis === 0 ? 'main' : secondary : null,
+      queue: Boolean(boxed && arm.straight >= 30 && opposingFor(arm)?.straight >= 24) };
   });
-  return { id: `junction:${node}`, node, kind: signals ? 'signalJunction' : 'priorityJunction',
-    origin: primary.origin, approaches, boxed: Boolean(boxed), offset };
+  return { id: `junction:${node.id}`, node: node.id, kind: 'signalJunction',
+    origin: { x: node.x, z: node.z, yaw: primary.approach }, approaches, boxed: Boolean(boxed), roundabout,
+    phases: groups.length, greenSeconds: groups.length < 3 ? 16 : 9.5, offset: offset ?? (index * 17) % 47 };
 });
 
-const greenSeconds = 16;
-const yellowEnd = greenSeconds + 3;
-const halfCycle = yellowEnd + 5;
-const cycle = halfCycle * 2;
+export function junctionTemplate(approach) {
+  return `Site_signal_${approach.half.toFixed(2).replace('.', '_')}${approach.sign ? '_' + approach.sign : ''}`;
+}
 
 export const junctionColor = { red: 0, yellow: 1, green: 2, 'red-yellow': 3 };
 export const junctionIsClosed = (signal) => signal === 'red' || signal === 'red-yellow';
 
 export function junctionSignal(site, axis, seconds) {
-  const time = ((seconds + site.offset + axis * halfCycle) % cycle + cycle) % cycle;
-  if (time < greenSeconds) return 'green';
+  const yellowEnd = site.greenSeconds + yellowSeconds;
+  const slot = yellowEnd + clearanceSeconds;
+  const cycle = slot * site.phases;
+  const local = seconds + site.offset - axis * slot;
+  const time = ((local % cycle) + cycle) % cycle;
+  if (time < site.greenSeconds) return 'green';
   if (time < yellowEnd) return 'yellow';
   if (time >= cycle - 2) return 'red-yellow';
   return 'red';
 }
 
+const cellSize = 90;
+const maxLineDistance = Math.max(...controlledJunctions.flatMap(({ approaches }) => approaches.map(({ line }) => -line)));
+const controlCells = Map.groupBy(controlledJunctions, ({ origin }) =>
+  `${Math.floor(origin.x / cellSize)}:${Math.floor(origin.z / cellSize)}`);
+
+function nearbySites(pose, range) {
+  const sites = [];
+  for (let x = Math.floor((pose.x - range) / cellSize); x <= Math.floor((pose.x + range) / cellSize); x++) {
+    for (let z = Math.floor((pose.z - range) / cellSize); z <= Math.floor((pose.z + range) / cellSize); z++) {
+      const cell = controlCells.get(`${x}:${z}`);
+      if (cell) sites.push(...cell);
+    }
+  }
+  return sites;
+}
+
 export function approachOf(pose, range, includePast = 8) {
   let best;
-  for (const site of controlledJunctions) {
-    if ((pose.x - site.origin.x) ** 2 + (pose.z - site.origin.z) ** 2 > (range + 1) ** 2) continue;
+  const search = range + maxLineDistance + 4;
+  for (const site of nearbySites(pose, search)) {
+    if ((pose.x - site.origin.x) ** 2 + (pose.z - site.origin.z) ** 2 > search ** 2) continue;
     for (const approach of site.approaches) {
       if (Math.cos(pose.yaw - approach.origin.yaw) < 0.81) continue;
       const { side, along } = measure(approach.origin, pose);
-      if (side <= 0.15 || side >= approach.half || along < -range || along > includePast) continue;
+      if (side <= 0.15 || side >= approach.half || along < approach.line - range || along > includePast) continue;
       const reach = (pose.length ?? 4.7) / 2;
-      if (!best || along < best.along) best = { site, approach, along, side, front: along + reach };
+      const score = Math.abs(along - approach.line) + 2 * Math.abs(side - Math.min(3.2, approach.half / 2));
+      if (!best || score < best.score) best = { site, approach, along, side, front: along + reach, score };
     }
   }
   return best;
@@ -82,17 +137,16 @@ function majorTraffic(site, pose, vehicles) {
   });
 }
 
-function updateApproach(state, match, car, vehicles, dt, seconds) {
+function updateApproach(state, match, car, vehicles, dt, signal) {
   const { site, approach, front } = match;
-  const { line, entry, sign, axis } = approach;
+  const { line, entry, sign } = approach;
   const remaining = line - front;
   if (remaining > 6) {
     state.stopped = 0;
     state.crossedLine = false;
     state.entered = false;
   }
-  if (sign === 'stop' && remaining >= -0.15 && remaining <= 3.8 && Math.abs(car.speed) <= 0.12) state.stopped += dt;
-  const signal = site.kind === 'signalJunction' ? junctionSignal(site, axis, seconds) : null;
+  if (!signal && sign === 'stop' && remaining >= -0.15 && remaining <= 3.8 && Math.abs(car.speed) <= 0.12) state.stopped += dt;
   if (signal === 'yellow' && state.signal !== 'yellow') {
     state.yellowException = normalStoppingDistance(state.speed ?? car.speed, car.vehicle?.brake, roadGrip(car.surface ?? 'road', false))
       > Math.max(0, line - (state.front ?? front)) + 0.15;
@@ -106,12 +160,12 @@ function updateApproach(state, match, car, vehicles, dt, seconds) {
   state.entered ||= entered;
   if (crossedLine && junctionIsClosed(signal)) return 'drive-red-signal';
   if (crossedLine && signal === 'yellow' && !state.yellowException) return 'drive-yellow-signal';
-  if (crossedLine && sign === 'stop' && state.stopped < 0.22) return 'drive-stop-sign';
-  if (entered && (sign === 'stop' || sign === 'yield') && majorTraffic(site, car, vehicles)) return 'drive-junction-yield';
+  if (!signal && crossedLine && sign === 'stop' && state.stopped < 0.22) return 'drive-stop-sign';
+  if (!signal && entered && (sign === 'stop' || sign === 'yield') && majorTraffic(site, car, vehicles)) return 'drive-junction-yield';
   return null;
 }
 
-export function createJunctionObserver() {
+export function createJunctionObserver(signalAt = junctionSignal) {
   let id;
   let state;
   return (car, vehicles, dt, seconds) => {
@@ -120,11 +174,11 @@ export function createJunctionObserver() {
       id = match?.approach.id;
       state = { stopped: 0, crossedLine: false, entered: false };
     }
-    return match && updateApproach(state, match, car, vehicles, dt, seconds);
+    return match && updateApproach(state, match, car, vehicles, dt, signalAt(match.site, match.approach.axis, seconds));
   };
 }
 
-export function trafficControl(actor, vehicles, dt, seconds) {
+export function trafficControl(actor, vehicles, dt, seconds, signalAt = junctionSignal) {
   const match = approachOf(actor, 36, 1);
   if (!match) {
     delete actor.junctionControl;
@@ -136,18 +190,18 @@ export function trafficControl(actor, vehicles, dt, seconds) {
   const entryRemaining = entry - front;
   const beforeLine = remaining >= -0.08;
   if (!beforeLine && (!sign || sign === 'main' || entryRemaining <= 0)) return null;
-  const signal = site.kind === 'signalJunction' ? junctionSignal(site, axis, seconds) : null;
+  const signal = signalAt(site, axis, seconds);
   const state = actor.junctionControl?.id === approach.id ? actor.junctionControl : { id: approach.id, stopped: 0 };
   actor.junctionControl = state;
   if (remaining > 4) state.stopped = 0;
-  if (sign === 'stop' && beforeLine && remaining < 1.8 && actor.speed <= 0.17) state.stopped += dt;
+  if (!signal && sign === 'stop' && beforeLine && remaining < 1.8 && actor.speed <= 0.17) state.stopped += dt;
   if (signal === 'yellow' && state.signal !== 'yellow') {
     state.yellowException = normalStoppingDistance(actor.speed) > Math.max(0, remaining) + 0.15;
   }
   state.signal = signal;
   const waitAtLine = beforeLine && (junctionIsClosed(signal) || signal === 'yellow' && !state.yellowException
-    || sign === 'stop' && state.stopped < 0.32);
-  const waitAtEntry = (sign === 'stop' || sign === 'yield') && entryRemaining > 0 && majorTraffic(site, actor, vehicles);
+    || !signal && sign === 'stop' && state.stopped < 0.32);
+  const waitAtEntry = !signal && (sign === 'stop' || sign === 'yield') && entryRemaining > 0 && majorTraffic(site, actor, vehicles);
   if (!waitAtLine && !waitAtEntry) return null;
   const distance = waitAtLine ? remaining - 0.85 : entryRemaining - 0.65;
   return { target: Math.sqrt(7.5 * Math.max(0, distance)), waiting: true };

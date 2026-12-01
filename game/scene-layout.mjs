@@ -1,3 +1,8 @@
+export const lessonJunctionSignals = new Set([
+  'signal', 'left', 'flashing-junction', 'blocked-junction', 'arrow-right', 'traffic-officer', 'officer-raised',
+  'tram-priority-drive', 'finishing-green', 'second-light', 'yellow-signal', 'red-yellow-signal',
+]);
+
 export function vehicleTemplate(model, color) {
   return `${model}_${color.toString(16)}`;
 }

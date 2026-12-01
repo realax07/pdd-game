@@ -1,4 +1,4 @@
-import { alongPath, blocks, districtBounds, landmarks, makePath, parks, plotIsClear, riverBanks,
+import { alongPath, blocks, districtBounds, landmarks, makePath, nearestOnPath, parks, plotIsClear, riverBanks,
   riverDistance, roadDistance, sidewalkWidth, streets } from '../game/district.mjs';
 import { parcelIndex } from '../game/parcels.mjs';
 import { project } from '../game/simulation.mjs';
@@ -6,9 +6,23 @@ import { project } from '../game/simulation.mjs';
 import { roadSites, siteClearance } from '../game/road-sites.mjs';
 
 const houses = ['HouseA', 'HouseC', 'HouseF', 'HouseH', 'HouseN'];
-const trees = ['Oak', 'Leafy', 'Tall', 'Pine'];
+const trees = ['BirchNarrow', 'BirchBroad', 'MapleRound', 'MapleBranching'];
 const flowers = ['FlowersRed', 'FlowersYellow', 'FlowersPurple'];
 const choose = (list, random) => list[Math.floor(random() * list.length)];
+
+function streetFacing(block) {
+  let nearest;
+  for (const street of streets) {
+    const { along, distance2 } = nearestOnPath(street, block);
+    const edge = Math.sqrt(distance2) - street.half;
+    if (!nearest || edge < nearest.edge) nearest = { point: alongPath(street, along), edge };
+  }
+  const front = Math.atan2(nearest.point.x - block.x, nearest.point.z - block.z);
+  const quarter = Math.round((front - block.yaw) / (Math.PI / 2));
+  const yaw = block.yaw + quarter * Math.PI / 2;
+  if (quarter % 2 === 0) return { yaw };
+  return { yaw, width: block.depth, depth: block.width };
+}
 
 export function cityDressing(random) {
   const reserved = parcelIndex();
@@ -20,11 +34,17 @@ export function cityDressing(random) {
   }
   const props = [];
   const lamps = [];
-  const importedHouses = new Set();
-  for (const block of blocks) {
-    if (block.type !== 'house') continue;
-    importedHouses.add(block);
-    props.push({ ...block, model: choose(houses, random) });
+  const importedBuildings = new Set();
+  for (const [index, block] of blocks.entries()) {
+    let model;
+    if (block.type === 'house') model = choose(houses, random);
+    else if (block.type === 'brick' && (Math.hypot(block.x, block.z) < 280 || index % 4 === 0)) {
+      model = block.height >= 14 ? 'BrickRow' : 'BrickCorner';
+    } else if (block.type === 'market' && index % 3 === 0) model = 'BrickCorner';
+    else if (block.type === 'tower' && Math.hypot(block.x, block.z) < 280) model = 'BrickBlock';
+    if (!model) continue;
+    importedBuildings.add(block);
+    props.push({ ...block, ...(block.type === 'house' ? {} : streetFacing(block)), model });
   }
   const lampPlots = parcelIndex();
   for (const street of streets) {
@@ -49,10 +69,11 @@ export function cityDressing(random) {
   }
 
   function treeAt(position, chanceOfPine = 0.22) {
-    const model = random() < chanceOfPine ? 'Pine' : choose(trees.slice(0, 3), random);
-    const width = model === 'Tall' || model === 'Pine' ? 2.4 + random() * 1.1 : 3.7 + random() * 2.0;
+    const model = random() < chanceOfPine ? 'Pine' : choose(trees, random);
+    const narrow = model === 'BirchNarrow' || model === 'Pine';
+    const width = narrow ? 2.8 + random() * 1.2 : 4 + random() * 2.8;
     return { ...position, model, yaw: random() * Math.PI * 2, width, depth: width,
-      height: model === 'Pine' || model === 'Tall' ? 6.2 + random() * 3.0 : 4.3 + random() * 2.8 };
+      height: narrow ? 6.4 + random() * 2.9 : 5 + random() * 3.2 };
   }
 
   function lowPlant(position, flowerChance) {
@@ -107,5 +128,5 @@ export function cityDressing(random) {
       if (!installations.intersects(object)) plant(object, props, use, 3.1);
     }
   }
-  return { props, lamps, importedHouses };
+  return { props, lamps, importedBuildings };
 }

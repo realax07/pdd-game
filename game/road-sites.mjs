@@ -10,7 +10,6 @@ export const siteTypes = {
   busStop: { events: ['bus-departure-drive'] },
   speedZone: { events: [] },
   signalJunction: { events: ['blocked-junction'] },
-  priorityJunction: { events: [] },
 };
 
 const rails = [
@@ -83,7 +82,7 @@ export function supportsFreeEvent(id, position) {
 
 export function siteClearance(site) {
   if (site.approaches) return site.approaches.map(({ origin, half, line }) => ({
-    ...project(origin, half + 0.7, line), yaw: origin.yaw, width: 1.5, depth: 2,
+    ...project(origin, half + 0.7, line - 0.75), yaw: origin.yaw, width: 1.55, depth: 3.2,
   }));
   if (site.kind.endsWith('Rail')) return [
     { ...site.origin, width: 130, depth: 6.5 },

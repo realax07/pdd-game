@@ -103,10 +103,10 @@ function reserveIntersections(actors, targets, controls) {
   }
 }
 
-export function advanceTraffic(actors, obstacles, dt, seconds) {
+export function advanceTraffic(actors, obstacles, dt, seconds, signalAt) {
   if (dt <= 0) return;
   const others = [...actors, ...obstacles];
-  const controls = seconds === undefined ? [] : actors.map((actor) => trafficControl(actor, others, dt, seconds));
+  const controls = seconds === undefined ? [] : actors.map((actor) => trafficControl(actor, others, dt, seconds, signalAt));
   const targets = actors.map((actor, index) => Math.max(0, Math.min(follow(actor, others), controls[index]?.target ?? Infinity)));
   reserveIntersections(actors, targets, controls);
   const occupied = others.map((actor) => footprint(actor));
