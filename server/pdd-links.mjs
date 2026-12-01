@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { ruleId, scenarios } from '../game/catalog.mjs';
 
-const ruleIds = new Set(scenarios.flatMap(({ rules }) => rules.map(ruleId)));
+import { observations } from '../game/observations.mjs';
+
+const ruleIds = new Set([...scenarios, ...Object.values(observations)].flatMap(({ rules }) => rules.map(ruleId)));
 const types = new Set(['rule', 'sign', 'marking']);
 const validId = /^(?:rule|sign|marking):\d+(?:\.\d+)*(?:\(\d+\)|[a-zа-яё])?$/u;
 

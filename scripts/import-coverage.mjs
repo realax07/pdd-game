@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { SOURCE_REVISION, ruleId, scenarios } from '../game/catalog.mjs';
+import { observations } from '../game/observations.mjs';
 import { markingReferences } from '../game/markings.mjs';
 
 const [checkout, destination = 'content/coverage.json'] = process.argv.slice(2);
@@ -11,7 +12,7 @@ const corpus = join(checkout, 'content/pdd');
 const entries = [];
 const mapped = new Map();
 if (revision === SOURCE_REVISION) {
-  for (const scenario of scenarios) {
+  for (const scenario of [...scenarios, ...Object.values(observations).map((definition) => ({ ...definition, format: 'observation' }))]) {
     for (const rule of scenario.rules) {
       const id = ruleId(rule);
       const current = mapped.get(id) ?? [];
@@ -67,7 +68,11 @@ for (const name of fileList('pravila').sort((a, b) => Number(a.match(/\d+/)[0]) 
       const text = lines[number - 1].trim();
       if (text.startsWith('(') || text.startsWith('<') || text.startsWith('>') || /^(?:\[|Популярные|Подробнее)/.test(text)) continue;
       if (/^[-–—]\s+\S/.test(text) || /(?:^|[\s,])(если|кроме|исключени\S*|допускается)(?=[\s,.:;]|$)/iu.test(text)) {
-        add('rule-case', `${id}:${number - line + 1}`, location(path, number, number), task, 'review');
+        const caseId = `${id}:${number - line + 1}`;
+        if (revision === SOURCE_REVISION && id === '15.3' && /^- если за переездом образовался затор/u.test(text)) {
+          mapped.set(`rule-case:${caseId}`, [{ id: 'rail-queue', format: 'driving' }]);
+        }
+        add('rule-case', caseId, location(path, number, number), task, 'review');
       }
     }
   }

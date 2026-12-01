@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chooseScenario, describeResult, getScenario, variantOf } from '../game/catalog.mjs';
-import { advanceCar, makeEpisode, measure, nearAnchors, project, startCar, tickEpisode, trainingOrigin } from '../game/simulation.mjs';
+import { advanceCar, makeEpisode, measure, project, startCar, tickEpisode, trainingOrigin } from '../game/simulation.mjs';
 
 function track(scenarioId, seed = 0) {
   const origin = trainingOrigin(scenarioId);
@@ -126,14 +126,10 @@ test('адаптация чаще выбирает ошибки и новые с
   assert.equal(chooseScenario(['speed', 'signal', 'left'], { speed: 'failed', left: 'passed' }, ['speed', 'left', 'speed'], () => 0), 'signal');
 });
 
-test('поездка подбирает участок впереди и пересчитывает сторону при повороте', () => {
+test('машина продолжает движение между эпизодами', () => {
   const initial = startCar();
-  assert.equal(nearAnchors(initial).junction.z, -90);
   for (let frame = 0; frame < 360; frame++) advanceCar(initial, { gas: true }, 1 / 60);
   assert.ok(initial.z > -82);
   assert.ok(initial.speed > 12);
-  const east = nearAnchors({ x: -38, z: 1.8, yaw: Math.PI / 2 }).junction;
-  assert.equal(east.x, 0);
-  assert.ok(Math.abs(measure(east, { x: -38, z: 1.8 }).side - 1.8) < 0.001);
   assert.equal(track('signal').step(10).shown, false);
 });

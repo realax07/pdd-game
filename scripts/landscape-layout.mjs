@@ -3,6 +3,8 @@ import { alongPath, blocks, districtBounds, landmarks, makePath, parks, plotIsCl
 import { parcelIndex } from '../game/parcels.mjs';
 import { project } from '../game/simulation.mjs';
 
+import { roadSites, siteClearance } from '../game/road-sites.mjs';
+
 const houses = ['HouseA', 'HouseC', 'HouseF', 'HouseH', 'HouseN'];
 const trees = ['Oak', 'Leafy', 'Tall', 'Pine'];
 const flowers = ['FlowersRed', 'FlowersYellow', 'FlowersPurple'];
@@ -11,6 +13,11 @@ const choose = (list, random) => list[Math.floor(random() * list.length)];
 export function cityDressing(random) {
   const reserved = parcelIndex();
   for (const plot of [...blocks, ...landmarks, ...parks]) reserved.add(plot, 0.75);
+  const installations = parcelIndex();
+  for (const plot of roadSites.flatMap(siteClearance)) {
+    reserved.add(plot, 1);
+    installations.add(plot, 1);
+  }
   const props = [];
   const lamps = [];
   const importedHouses = new Set();
@@ -97,7 +104,7 @@ export function cityDressing(random) {
       if (plot.id === 'vdnh' && ((along < -6 && Math.abs(side) < 10) || Math.hypot(side, along - 7.5) < 8)) continue;
       const point = project(plot, side, along);
       const object = i % 6 === 0 ? treeAt(point, 0.17) : lowPlant(point, 0.58);
-      plant(object, props, use, 3.1);
+      if (!installations.intersects(object)) plant(object, props, use, 3.1);
     }
   }
   return { props, lamps, importedHouses };

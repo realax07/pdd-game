@@ -6,8 +6,11 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { ruleId, scenarios } from '../game/catalog.mjs';
+import { observations } from '../game/observations.mjs';
+import { roadSites, siteApproaches } from '../game/road-sites.mjs';
 import { loadRuleLinks } from '../server/pdd-links.mjs';
 
 async function listen(server) {
@@ -87,7 +90,7 @@ test('проверка автошколы, изоляция, повторная 
   const signedIn = await read('api/session', { method: 'POST', token: 'fixture-token-a' });
   assert.equal(signedIn.status, 200);
   const { ruleLinks } = await signedIn.json();
-  assert.deepEqual(new Set(Object.keys(ruleLinks)), new Set(scenarios.flatMap(({ rules }) => rules.map(ruleId))));
+  assert.deepEqual(new Set(Object.keys(ruleLinks)), new Set([...scenarios, ...Object.values(observations)].flatMap(({ rules }) => rules.map(ruleId))));
   assert.equal(ruleLinks['rule:13.11(1)'], '/cabinet#/rules/13?point=13.11%281%29');
   assert.equal(ruleLinks[ruleId('2.4')], '/pdd/priority/yield');
   assert.equal(ruleLinks['rule:2.4'], '/cabinet#/rules/2?point=2.4');
@@ -161,6 +164,35 @@ test('проверка автошколы, изоляция, повторная 
   assert.equal(newResult.rules[0].rule, 'rule:2.4');
   const newProgress = await (await read('api/progress?format=decision', { token: 'fixture-token-a' })).json();
   assert.ok(newProgress.summary.some(({ rule, passed }) => rule === 'rule:2.4' && passed === 1));
+  const { origin } = siteApproaches(roadSites.find(({ kind }) => kind === 'gatedRail'))[0];
+  const assignment = { ...params, driveId: legacyDrive.id, scenarioId: 'rail-queue', origin };
+  assert.equal((await read('api/attempts', { method: 'POST', token: 'fixture-token-a', data: assignment })).status, 201);
+  assert.equal((await read('api/attempts', { method: 'POST', token: 'fixture-token-a',
+    data: { ...assignment, origin: params.origin } })).status, 404);
+
+  const observed = { driveId: legacyDrive.id, observationId: 'drive-double-line', origin: params.origin,
+    evidence: { speed: 36.2, seconds: 1002 } };
+  const pathFor = () => `api/observations/${randomUUID()}`;
+  const linePath = pathFor();
+  const firstObservation = await read(linePath, { method: 'PUT', token: 'fixture-token-a', data: observed });
+  assert.equal(firstObservation.status, 200);
+  assert.equal((await firstObservation.json()).outcome, 'failed');
+  assert.equal((await read(linePath, { method: 'PUT', token: 'fixture-token-a', data: observed })).status, 200);
+  assert.equal((await read(linePath, { method: 'PUT', token: 'fixture-token-b', data: observed })).status, 404);
+  assert.equal((await read(linePath, { method: 'PUT', token: 'fixture-token-a',
+    data: { ...observed, observationId: 'drive-solid-line' } })).status, 409);
+  assert.equal((await read(pathFor(), { method: 'PUT', token: 'fixture-token-a',
+    data: { ...observed, driveId: drive.id } })).status, 404);
+  const warning = await read(pathFor(), { method: 'PUT', token: 'fixture-token-a',
+    data: { ...observed, observationId: 'drive-lane-indicator' } });
+  assert.equal((await warning.json()).outcome, 'warning');
+  const free = await (await read('api/progress?mode=free_drive', { token: 'fixture-token-a' })).json();
+  assert.deepEqual(free.totals, { failed: 1, warning: 1 });
+  assert.ok(free.summary.some(({ rule, failed }) => rule === 'marking:1.3' && failed === 1));
+  assert.ok(free.summary.some(({ rule, warned, failed }) => rule === '8.1' && warned === 1 && failed === 0));
+  assert.ok(free.history.every(({ observation }) => observation));
+  assert.ok(!free.attempts['drive-double-line']);
+
 
   upstreamAvailable = false;
   assert.equal((await read('api/progress', { token: 'fixture-token-a' })).status, 503);

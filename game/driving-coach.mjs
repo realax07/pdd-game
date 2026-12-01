@@ -1,18 +1,30 @@
-import { markedStreetAt } from './district.mjs';
+import { streetAt } from './district.mjs';
 import { roadMarkings } from './road-markings.mjs';
 import { followingGap } from './safety-rules.mjs';
+import { roadSites, siteApproaches } from './road-sites.mjs';
+import { measure } from './simulation.mjs';
 
-const centerMarkings = new Map(roadMarkings.filter(({ type }) => type === 'center').map((line) => [line.street, line]));
+const centerMarkings = Map.groupBy(roadMarkings.filter(({ type, offset }) => type === 'center' && offset >= 0), ({ street }) => street);
+const speedZones = roadSites.filter(({ kind }) => kind === 'speedZone').map((site) => ({
+  ...site, origin: siteApproaches(site)[0].origin,
+}));
 const signalPrompt = {
   left: { code: 'left', text: 'Включите левый поворотник перед перестроением.', rules: 'ПДД 8.1 и 8.2' },
   right: { code: 'right', text: 'Включите правый поворотник перед перестроением.', rules: 'ПДД 8.1 и 8.2' },
 };
 const solidPrompt = { code: 'solid', text: 'Останьтесь в своей полосе. Встречный поток отделён сплошной.', rules: 'ПДД 9.1(1)' };
+const lineFailure = { code: 'line-crossed', text: 'Вы пересекли сплошную, отделяющую встречные полосы.', rules: 'ПДД 9.1(1)' };
+const speedFailure = { code: 'posted-speed', text: 'Вы превысили ограничение скорости под знаком.', rules: 'ПДД 10.1 · знак 3.24' };
 const gapPrompt = { code: 'distance', text: 'Увеличьте дистанцию до автомобиля впереди.', rules: 'ПДД 9.10' };
 const lightsPrompt = { code: 'lights', text: 'Включите ближний свет.', rules: 'ПДД 19.5' };
 
-export function createDrivingCoach() {
+export function createDrivingCoach(observe = () => {}) {
   let previous;
+  let previousPaint;
+  let armed = false;
+  let lane;
+  let speedZone;
+  let speeding = false;
   let caution;
   let signal;
   let signalAge = 0;
@@ -20,28 +32,67 @@ export function createDrivingCoach() {
   let closeTime = 0;
 
   return function coach(car, vehicles, dt) {
-    const current = car.speed > 2.1 && car.surface === 'road' ? markedStreetAt(car) : null;
-    const painted = current && centerMarkings.get(current.street);
+    const moving = Math.abs(car.speed) > 0.05 && car.surface === 'road';
+    const current = moving ? streetAt(car, previous) : null;
+    const painted = current && centerMarkings.get(current.street)?.find(({ from, to }) => current.along > from && current.along < to);
     const activeIndicator = !car.hazards ? car.indicator : null;
     signalAge = activeIndicator && activeIndicator === signal ? signalAge + dt : 0;
     signal = activeIndicator;
     let next;
+    const emit = (id, prompt) => {
+      observe(id, car);
+      next = prompt;
+    };
 
-    if (painted && current.along > painted.from && current.along < painted.to
-        && previous?.street === current.street && previous.direction === current.direction) {
-      const drift = (current.side - previous.side) / dt;
-      const sideways = Math.abs(drift) > 0.52;
+    const sameApproach = current && previous?.street === current.street && previous.direction === current.direction;
+    if (painted) {
+      // The left wheel centres must reach the far side of the stripe.
+      const track = car.vehicle?.track ?? 1.55;
+      const yaw = car.yaw - current.yaw;
+      const wheelbase = car.vehicle?.wheelbase ?? 2.7;
+      const wheel = current.side - track / 2 * Math.abs(Math.cos(yaw)) - wheelbase / 2 * Math.abs(Math.sin(yaw));
+      if (painted !== previousPaint || !sameApproach) armed = false;
+      if (wheel > painted.offset + painted.width / 2 + 0.12) armed = true;
+      if (armed && wheel < -painted.offset - painted.width / 2 - 0.04) {
+        armed = false;
+        emit(current.street.center === 'double' ? 'drive-double-line' : 'drive-solid-line', lineFailure);
+      } else if (armed && sameApproach && Math.abs(car.speed) > 2.1 && current.side < 1.05
+        && previous.side > 0.14 && (previous.side - current.side) / dt > 0.52) next = solidPrompt;
+    } else if (moving) armed = false;
+
+    if (painted && current.street.half >= 7 && current.side > 0.3 && current.side < current.street.half - 0.22) {
       const boundary = 3.54;
-      if (sideways && drift < 0 && previous.side > 0.14 && current.side < 1.05) next = solidPrompt;
-      if (!next && current.street.half >= 7 && current.side > 0.3 && current.side < current.street.half - 0.22 && sideways) {
-        const towardRight = drift > 0;
-        const approaching = towardRight ? previous.side < boundary && current.side >= boundary - 1.18
-          : previous.side > boundary && current.side <= boundary + 1.18;
-        const needed = towardRight ? 'right' : 'left';
+      const settled = current.side < boundary - 0.18 ? 'inner' : current.side > boundary + 0.18 ? 'outer' : null;
+      if (!sameApproach || painted !== previousPaint) lane = settled;
+      if (lane && settled && lane !== settled) {
+        const needed = settled === 'outer' ? 'right' : 'left';
+        if (signal !== needed || signalAge < 0.18) emit('drive-lane-indicator', signalPrompt[needed]);
+      }
+      lane = settled ?? lane;
+      if (!next && sameApproach && Math.abs(car.speed) > 2.1) {
+        const drift = (current.side - previous.side) / dt;
+        const needed = drift > 0 ? 'right' : 'left';
+        const approaching = drift > 0.52 && previous.side < boundary && current.side >= boundary - 1.18
+          || drift < -0.52 && previous.side > boundary && current.side <= boundary + 1.18;
         if (approaching && (signal !== needed || signalAge < 0.18)) next = signalPrompt[needed];
       }
+    } else if (moving) lane = null;
+    if (moving || car.surface !== 'road') {
+      previous = current;
+      previousPaint = painted;
     }
-    previous = current;
+
+    const zone = speedZones.find(({ origin }) => {
+      if ((car.x - origin.x) ** 2 + (car.z - origin.z) ** 2 > 21 ** 2 || Math.cos(origin.yaw - car.yaw) < 0.86) return false;
+      const { along, side } = measure(origin, car);
+      return along >= -18 && along < 18 && side > 0 && side < 7.3;
+    });
+    if (zone !== speedZone) speeding = false;
+    speedZone = zone;
+    if (zone && !speeding && Math.abs(car.speed) * 3.6 > zone.limit + 0.5) {
+      speeding = true;
+      emit('drive-posted-speed', speedFailure);
+    }
 
     if (!next && car.surface === 'road' && car.speed >= 3.2) {
       const sin = Math.sin(car.yaw);

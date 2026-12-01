@@ -295,7 +295,9 @@ func _equipment_state(parts: Dictionary, state: Dictionary) -> void:
 		entry[1].emission_enabled = active
 	for entry in parts.get("Train", []):
 		entry[1].visible = not rail.is_empty() and rail.trainSide > -62
-		entry[1].position.x = -rail.get("trainSide", 0.0)
+		var direction: int = rail.get("direction", 1)
+		entry[1].position.x = -rail.get("trainSide", 0.0) * direction
+		entry[1].rotation.y = PI if direction < 0 else 0.0
 
 func _camera_pose(row: Array, delta: float) -> void:
 	var eye := Vector3(row[0], row[1], row[2])

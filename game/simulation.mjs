@@ -1,10 +1,10 @@
 import { getScenario, variantOf } from './catalog.mjs';
-import { obstructionAt, roundaboutOrigin, scenariosAt, start, surfaceAt, trainingStreet } from './district.mjs';
+import { alongPath, streets, obstructionAt, roundaboutOrigin, start, surfaceAt, trainingStreet } from './district.mjs';
 import { evaluateAdvanced } from './advanced-driving.mjs';
 import { busActor, circleActor, finishingGreenAt, progressPriority } from './priority-driving.mjs';
 import { footprint, movingFootprintsOverlap } from './vehicle-collision.mjs';
 import { barrierAt, evaluateSafety, yellowSignal } from './safety-rules.mjs';
-import { crossingActor, crossingSignal, evaluateCrossing } from './crossing-driving.mjs';
+import { controlledCrossingLine, crossingActor, crossingSignal, evaluateCrossing } from './crossing-driving.mjs';
 import { defaultVehicle } from './vehicles.mjs';
 import { emergencyDeceleration, emergencyPressureRate, handbrakeDeceleration, handbrakePressureRate,
   normalDeceleration, normalStoppingDistance, roadGrip, servicePressureRate } from './braking.mjs';
@@ -144,29 +144,19 @@ export function advanceCar(car, input, dt, nearby = [], move = referenceMotion) 
   return car;
 }
 
-export function nearAnchors(car) {
-  const anchors = {};
-  for (const [kind, candidates] of Object.entries(scenariosAt)) {
-    anchors[kind] = candidates.find((layout) => {
-      if (Math.cos(layout.yaw - car.yaw) < 0.93) return false;
-      const { side, along } = measure(layout, car);
-      return along >= -48 && along <= -30 && side > 0.3 && side < 6.4;
-    });
-    if (!anchors[kind]) delete anchors[kind];
-  }
-  return anchors;
-}
-
 export function trainingOrigin(id) {
   if (id === 'roundabout-drive') return roundaboutOrigin;
-  if (id === 'rail-crossing' || id === 'unbarred-rail') return { x: 0, z: 96, yaw: 0 };
+  if (['rail-crossing', 'unbarred-rail', 'rail-queue'].includes(id)) {
+    const freight = streets.find(({ id }) => id === 'freight-avenue');
+    return alongPath(freight, 47);
+  }
   if (id === 'tram-priority-drive') return { x: 0, z: 0, yaw: 0 };
   return getScenario(id).location === 'junction' ? START : trainingStreet;
 }
 
-export function makeEpisode({ id, scenarioId, origin, seed }) {
+export function makeEpisode({ id, scenarioId, origin, seed, site, direction, roadHalf, free = false }) {
   return {
-    id, scenario: getScenario(scenarioId), origin, seed,
+    id, scenario: getScenario(scenarioId), origin, seed, site, direction, roadHalf, free,
     variant: variantOf(scenarioId, seed), shown: false, seconds: 0, elapsed: 0,
     topSpeed: 0, stopped: 0, indicatorTime: 0, violations: new Set(), committed: false,
     startedInLane: null,
@@ -185,8 +175,11 @@ export function episodeSignal(episode) {
 
 export function railState(episode) {
   const { seconds, variant } = episode;
-  const raised = Math.max(0, Math.min(1, (seconds - variant.redSeconds + 2) / 2));
-  return { raised, red: raised < 1, trainSide: 54 - Math.max(0, seconds - 0.7) * 15 };
+  const opening = Math.max(0, Math.min(1, (seconds - variant.redSeconds + 2) / 2));
+  const closing = episode.site ? Math.max(0, 1 - seconds / 1.65) : 0;
+  const raised = Math.max(opening, closing);
+  const trainDelay = episode.site ? 2.5 : 0.7;
+  return { raised, red: seconds < variant.redSeconds, trainSide: 54 - Math.max(0, seconds - trainDelay) * 15 };
 }
 
 export function episodeActor(episode, t = episode.actorSeconds ?? episode.seconds) {
@@ -256,8 +249,8 @@ export function tickEpisode(episode, car, dt, traffic) {
   const { scenario, origin, variant } = episode;
   const { along, side } = measure(origin, car);
   episode.elapsed += dt;
-  const startOfExercise = scenario.id === 'emergency-stop' ? -45 : -26;
-  if (!episode.shown && along >= startOfExercise && along < 0 && side > 0 && side < 7.5) {
+  const startOfExercise = scenario.id === 'emergency-stop' ? -45 : episode.free ? -40 : -26;
+  if (!episode.shown && (!episode.free || Math.cos(origin.yaw - car.yaw) > 0.9) && along >= startOfExercise && along < 0 && side > 0 && side < 7.5) {
     episode.shown = true;
     episode.startedInLane = side;
   }
@@ -268,6 +261,10 @@ export function tickEpisode(episode, car, dt, traffic) {
 
   const actorBefore = traffic && episodeVehicle(episode);
   const previousTime = episode.seconds;
+  if (episode.site && scenario.id === 'pedestrian-green' && previousTime === 0) {
+    episode.canContinueOnYellow = normalStoppingDistance(car.speed, car.vehicle?.brake, roadGrip(car.surface ?? 'road', false))
+      > Math.max(0, controlledCrossingLine - along - (car.length ?? 4.4) / 2) + 0.15;
+  }
   episode.seconds += dt;
   let vehicleBlocked;
   if (actorBefore) {
@@ -314,8 +311,8 @@ export function tickEpisode(episode, car, dt, traffic) {
       if (episode.committed && along >= 11 && side > 0 && side < 7.5) return finish();
       break;
     case 'pedestrian':
-      if (front >= -1.1 && along < 2 && forward && actor.side >= side - 1.8 && actor.side <= side + 2) fail();
-      if (along >= 6 && side > 0 && side < 7.5) return finish();
+      if (front >= -1.7 && along < 2 && side > 0 && side < 7.3 && forward && actor.side <= 7.3 && actor.side >= side - 1.8) fail();
+      if (along >= 6 - 1e-6 && side > 0 && side < 7.5) return finish();
       break;
     case 'left':
     case 'uncontrolled-left': {

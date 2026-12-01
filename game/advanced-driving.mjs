@@ -38,7 +38,7 @@ export const advancedDriving = [
     },
   },
   {
-    id: 'rail-crossing', title: 'Закрытый железнодорожный переезд', category: 'Железнодорожные переезды', location: 'street', rules: ['15.3', '15.4'], practiceOnly: true,
+    id: 'rail-crossing', title: 'Закрытый железнодорожный переезд', category: 'Железнодорожные переезды', location: 'street', rules: ['15.3', '15.4'],
     instruction: 'Дождитесь полного открытия шлагбаума и погасших красных сигналов. При запрете остановитесь перед стоп-линией.',
     pass: 'Вы остались за стоп-линией при запрете и пересекли рельсы после открытия переезда.',
     fail: 'Открывающийся шлагбаум или запрещающий сигнал требует дождаться разрешения перед стоп-линией.',
@@ -56,7 +56,7 @@ export const advancedDriving = [
     fail: 'В жилой зоне допустимая скорость — 20 км/ч, в том числе при свободной дороге.',
   },
   {
-    id: 'start-from-curb', title: 'Начало движения от тротуара', category: 'Манёвры', location: 'street', rules: ['8.1', '8.2'], practiceOnly: true, startSide: 5.85, startDistance: 24,
+    id: 'start-from-curb', title: 'Начало движения от тротуара', category: 'Манёвры', location: 'street', rules: ['8.1', '8.2'], startSide: 5.85, startDistance: 24,
     instruction: 'Подайте левый указатель, пропустите машину в полосе и плавно начните движение от края дороги.',
     pass: 'Вы предупредили о начале движения и заняли полосу, не помешав попутной машине.',
     failures: {
@@ -65,7 +65,7 @@ export const advancedDriving = [
     },
   },
   {
-    id: 'running-lights', title: 'Свет при движении днём', category: 'Световые приборы', location: 'street', rules: ['19.5'], practiceOnly: true, startDistance: 24,
+    id: 'running-lights', title: 'Свет при движении днём', category: 'Световые приборы', location: 'street', rules: ['19.5'], startDistance: 24,
     instruction: 'Используйте ближний свет (L) и проедьте прямо по улице.',
     pass: 'Перед выездом вы включили ближний свет и оставили его включённым во время движения.',
     fail: 'Во время дневного движения автомобиль должен обозначаться ближним светом или дневными ходовыми огнями.',

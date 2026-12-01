@@ -1,15 +1,19 @@
-import { chooseScenario, describeResult, drivingScenarios, getScenario, ruleCaption, ruleId, scenarios } from './catalog.mjs';
+import { describeResult, getScenario, ruleCaption, ruleId, scenarios } from './catalog.mjs';
 import { createWorld } from './city.mjs';
 import { districtBounds, landmarks, perimeter, riverOutline } from './district.mjs';
 import roadPolygons from './road-polygons.mjs';
 import { createDrivingCoach } from './driving-coach.mjs';
+import { createEventPlanner } from './free-events.mjs';
+import { observations, observationRules } from './observations.mjs';
+import { roadSites, siteApproaches } from './road-sites.mjs';
 import { defaultVehicle, validPaint, vehicleById, vehicles } from './vehicles.mjs';
 import {
-  advanceCar, episodeResult, makeEpisode, measure, nearAnchors, objective, signalLights, START, startCar, tickEpisode, toggleLights, trainingOrigin,
+  advanceCar, episodeResult, makeEpisode, measure, objective, signalLights, START, startCar, tickEpisode, toggleLights, trainingOrigin,
 } from './simulation.mjs';
 
+const railPractice = { 'rail-crossing': 'gatedRail', 'unbarred-rail': 'openRail', 'rail-queue': 'gatedRail' };
 const modeLabels = { free_drive: 'Свободная езда', scenario_practice: 'Отработка ситуаций' };
-const outcomes = { passed: 'Выполнено', failed: 'Ошибка', aborted: 'Прервано', invalid: 'Сбой ситуации' };
+const outcomes = { passed: 'Выполнено', failed: 'Ошибка', warning: 'Замечание', aborted: 'Прервано', invalid: 'Сбой ситуации' };
 const date = new Intl.DateTimeFormat('ru', { dateStyle: 'medium', timeStyle: 'short' });
 
 const layout = `
@@ -230,6 +234,11 @@ function drawCityMap(ctx, car, episode) {
     ctx.fillStyle = '#142329';
     ctx.fillText(String(index + 1), x, y + 0.3);
   }
+  for (const { kind, origin } of roadSites) {
+    const x = mapX(origin.x), y = mapY(origin.z);
+    ctx.fillStyle = kind.endsWith('Rail') ? '#ff8e86' : kind === 'busStop' ? '#85c5ef' : kind === 'speedZone' ? '#d9afed' : '#f1f0df';
+    ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+  }
   if (episode) {
     ctx.fillStyle = '#ffcf76';
     ctx.beginPath();
@@ -269,6 +278,7 @@ export async function mount(root, account, token) {
   let drive = null;
   let car = null;
   let episode = null;
+  let aftermath = null;
   let carView = 'chase';
   let dialog = null;
   let dialogFocus = null;
@@ -289,6 +299,9 @@ export async function mount(root, account, token) {
   let toastTimeout;
   let noticeTimeout;
   let neutralDistance = 0;
+  let driveDistance = 0;
+  let driveSeconds = 0;
+  let planEvent = createEventPlanner();
   let lastFrame = performance.now();
   let hudTime = 0;
   let coach = createDrivingCoach();
@@ -407,7 +420,8 @@ export async function mount(root, account, token) {
     try {
       for (const [id, result] of queue.data) {
         try {
-          await request(`attempts/${id}`, 'PUT', result);
+          const collection = result.observationId ? 'observations' : 'attempts';
+          await request(`${collection}/${id}`, 'PUT', result);
         } catch (error) {
           if (![400, 404, 409].includes(error.status)) throw error;
           if (error.status !== 409) notify('Одна из попыток не принята сервером.');
@@ -497,21 +511,21 @@ export async function mount(root, account, token) {
       if (tag !== statsVersion || screen !== 'stats') return;
       latest = progress.attempts;
       nextOffset = progress.nextOffset;
-      const { passed = 0, failed = 0 } = progress.totals;
+      const { passed = 0, failed = 0, warning = 0 } = progress.totals;
       if (!offset) {
         elements['stats-content'].innerHTML = `
           <div class="metrics"><div><span>Успешно</span><strong>${passed}</strong></div><div><span>С ошибками</span><strong>${failed}</strong></div><div><span>Доля успеха</span><strong>${percent(passed, failed)}</strong></div></div>
-          <section class="stats-box"><h2>По правилам</h2>${progress.summary.length ? `<ul class="summary">${progress.summary.map((row) => `<li>${ruleMarkup(row.rule)}<span>${row.passed} верно · ${row.failed} с ошибкой</span><strong>${percent(row.passed, row.failed)}</strong></li>`).join('')}</ul>` : '<p>Результаты появятся после первой оценённой ситуации.</p>'}</section>
+          <section class="stats-box"><h2>По правилам</h2>${warning ? `<p>Замечаний за поездки · ${warning}</p>` : ''}${progress.summary.length ? `<ul class="summary">${progress.summary.map((row) => `<li>${ruleMarkup(row.rule)}<span>${row.passed} верно · ${row.failed} с ошибкой${row.warned ? ` · ${row.warned} замеч.` : ''}</span><strong>${percent(row.passed, row.failed)}</strong></li>`).join('')}</ul>` : '<p>Результаты появятся после первой оценённой ситуации.</p>'}</section>
           <section class="stats-box"><h2>История попыток</h2><div id="history"></div><button id="more-results" class="button button-dark" data-action="more" hidden>Показать ещё</button></section>`;
       }
       const history = progress.history.map((row) => {
-        const scenario = getScenario(row.scenarioId);
+        const scenario = getScenario(row.scenarioId) ?? observations[row.scenarioId];
         if (!scenario) return '';
         const vehicle = row.format === 'decision' ? '' : vehicleById(row.vehicleId)?.label;
         const context = [row.format === 'decision' ? 'Разбор решения' : modeLabels[row.mode], vehicle, date.format(new Date(row.completedAt))].filter(Boolean).join(' · ');
         return `<article class="history-row"><details><summary><strong>${scenario.title}</strong><span class="state ${row.outcome}">${outcomes[row.outcome]}</span><small>${context}</small></summary>
           ${row.rules.length ? `<ul class="rule-results">${resultsMarkup(row.rules)}</ul>` : '<p>Попытка без оценки.</p>'}</details>
-          ${row.outcome === 'failed' ? `<button class="button button-dark" data-action="practice" data-scenario="${row.scenarioId}" data-seed="${row.seed}">Отработать</button>` : ''}</article>`;
+          ${row.outcome === 'failed' && !row.observation ? `<button class="button button-dark" data-action="practice" data-scenario="${row.scenarioId}" data-seed="${row.seed}">Отработать</button>` : ''}</article>`;
       }).join('');
       find('history').insertAdjacentHTML('beforeend', history || (!offset ? '<p>Завершённые попытки появятся здесь.</p>' : ''));
       find('more-results').hidden = nextOffset === null;
@@ -528,11 +542,17 @@ export async function mount(root, account, token) {
     elements['task-objective'].textContent = episode ? objective(episode) : 'Дорожные ситуации появятся по ходу поездки.';
   }
 
-  async function createEpisode(scenarioId, origin, variantSeed) {
+  async function createEpisode(scenarioId, origin, variantSeed, site, direction, roadHalf) {
     const current = drive;
     const { id } = await request('attempts', 'POST', { driveId: current.id, scenarioId, origin, seed: variantSeed });
-    if (drive !== current) return null;
-    return makeEpisode({ id, scenarioId, origin, seed: variantSeed });
+    const next = makeEpisode({ id, scenarioId, origin, seed: variantSeed, site, direction, roadHalf, free: current.mode === 'free_drive' });
+    if (drive !== current || dialog === 'report') {
+      queue.data.set(id, episodeResult(next, 'aborted'));
+      queue.save();
+      flush();
+      return null;
+    }
+    return next;
   }
 
   async function start(mode, scenarioId, variantSeed = seed()) {
@@ -553,8 +573,9 @@ export async function mount(root, account, token) {
       latest = progress.attempts;
       drive = newDrive;
       if (mode === 'scenario_practice') {
-        const origin = trainingOrigin(scenarioId);
-        episode = await createEpisode(scenarioId, origin, variantSeed);
+        const site = railPractice[scenarioId] && roadSites.find(({ kind }) => kind === railPractice[scenarioId]);
+        const { origin, direction } = site ? siteApproaches(site)[0] : { origin: trainingOrigin(scenarioId) };
+        episode = await createEpisode(scenarioId, origin, variantSeed, site, direction);
         practice = { scenarioId, seed: variantSeed };
         car = startCar(origin, selected.startDistance ?? 33, selected.startSide, scenarioId !== 'running-lights', choice);
         car.speed = episode.variant.startSpeed ?? 0;
@@ -568,7 +589,11 @@ export async function mount(root, account, token) {
         world.setPracticeScenario();
       }
       car.paint = paint;
-      coach = createDrivingCoach();
+      aftermath = null;
+      planEvent = createEventPlanner();
+      driveDistance = 0;
+      driveSeconds = 0;
+      coach = createDrivingCoach(mode === 'free_drive' ? saveObservation : undefined);
       lastWarning = null;
       elements['driving-warning'].hidden = true;
       rideResults = [];
@@ -591,21 +616,26 @@ export async function mount(root, account, token) {
     }
   }
 
+  function saveObservation(observationId, pose) {
+    const definition = observations[observationId];
+    queue.data.set(crypto.randomUUID(), {
+      driveId: drive.id, observationId, origin: { x: pose.x, z: pose.z, yaw: pose.yaw },
+      evidence: { speed: Math.round(Math.abs(pose.speed) * 36) / 10, seconds: Math.round(driveSeconds * 100) / 100 },
+    });
+    queue.save();
+    rideResults.push({ ...definition, rules: observationRules(definition) });
+    flush();
+  }
+
   async function nextEpisode() {
-    if (assigning || episode || drive?.mode !== 'free_drive' || cooldown > 0 || neutralDistance < 20) return;
-    const anchors = nearAnchors(car);
-    if (!Object.keys(anchors).length) return;
-    const candidates = drivingScenarios.filter((scenario) => {
-      const anchor = anchors[scenario.location];
-      return !scenario.practiceOnly && anchor
-        && (!['lane', 'crosswalk-queue'].includes(scenario.id) || measure(anchor, car).side < 3.5);
-    }).map(({ id }) => id);
-    if (!candidates.length) return;
-    const id = chooseScenario(candidates, latest, recent);
-    const origin = anchors[getScenario(id).location];
+    if (drive?.mode !== 'free_drive') return;
+    const available = !assigning && !episode && !aftermath && cooldown <= 0 && neutralDistance >= 20;
+    const planned = planEvent(car, driveDistance, latest, recent, available);
+    if (!planned) return;
+    const { id, origin, site, direction, roadHalf } = planned;
     assigning = true;
     try {
-      const next = await createEpisode(id, origin, seed());
+      const next = await createEpisode(id, origin, seed(), site, direction, roadHalf);
       if (next) {
         episode = next;
         updateTask();
@@ -622,6 +652,7 @@ export async function mount(root, account, token) {
     if (!episode) return;
     const completed = episode;
     episode = null;
+    if (!leaving && completed.free && completed.shown) aftermath = completed;
     queue.data.set(completed.id, result);
     queue.save();
     flush();
@@ -665,6 +696,7 @@ export async function mount(root, account, token) {
 
   function cityMap() {
     openDialog('map', `<h2>Москва в миниатюре</h2><canvas class="city-overview" width="600" height="480" aria-label="Дороги, река, ориентиры и положение машины"></canvas>
+      <p class="map-legend"><span>Переходы</span><span>Переезды</span><span>Остановки</span><span>Ограничения скорости</span></p>
       <ol class="landmark-list">${landmarks.map(({ title }) => `<li>${title}</li>`).join('')}</ol>
       <div class="dialog-actions">${primary('resume', 'К поездке')}</div>`);
     drawCityMap(elements.dialog.querySelector('canvas').getContext('2d'), car, episode);
@@ -680,6 +712,7 @@ export async function mount(root, account, token) {
 
   function leave(view) {
     if (episode) finish(episodeResult(episode, 'aborted'), true);
+    aftermath = null;
     drive = null;
     car = null;
     world?.setPracticeScenario();
@@ -746,12 +779,21 @@ export async function mount(root, account, token) {
         elements['warning-rules'].textContent = warning?.rules ?? '';
       }
       cooldown = Math.max(0, cooldown - dt);
-      neutralDistance += Math.abs(car.speed) * dt;
+      driveSeconds += dt;
+      const travel = Math.abs(car.speed) * dt;
+      driveDistance += travel;
+      neutralDistance += travel;
+      if (aftermath) {
+        tickEpisode(aftermath, car, dt, vehicles);
+        const { along, side } = measure(aftermath.origin, car);
+        if (Math.hypot(along, side) > 76 || along > 52
+          || (aftermath.scenario.id === 'emergency-stop' && aftermath.seconds > 18 && along < -36)) aftermath = null;
+      }
       if (episode) {
         const result = tickEpisode(episode, car, dt, vehicles);
         if (result) finish(result);
       }
-      if (!episode && car.speed > 0.8) nextEpisode();
+      if (car.speed > 0.8) nextEpisode();
     }
     if (car && now - hudTime > 67) {
       elements.speed.value = String(Math.round(Math.abs(car.speed) * 3.6));
@@ -772,7 +814,7 @@ export async function mount(root, account, token) {
     }
     const view = input.has('KeyZ') ? 'left' : input.has('KeyX') ? 'right' : carView;
     if (world && (moving || now - lastDraw >= (car ? 90 : reduceMotion ? 800 : 0))) {
-      world.draw(car, episode, view, now / 1000, car?.braking, moving || !car ? dt : 0, Boolean(moving), throttle);
+      world.draw(car, episode ?? aftermath, view, now / 1000, car?.braking, moving || !car ? dt : 0, Boolean(moving), throttle);
       lastDraw = now;
     }
     requestAnimationFrame(runFrame);

@@ -1,4 +1,5 @@
 import { alongPath, junctions, streets } from './district.mjs';
+import { roadSites, siteTypes } from './road-sites.mjs';
 
 const nodes = new Map(junctions.map((node) => [node.id, node]));
 
@@ -22,7 +23,17 @@ export const roadMarkings = streets.flatMap((street) => {
   const end = street.length - margin(street, street.to);
   const marks = [];
   if (end <= begin) return marks;
-  const line = (from, to, offset, width, type) => marks.push({ street, from, to, offset, width, type });
+  const gaps = roadSites.filter((site) => site.street === street && siteTypes[site.kind].gap)
+    .map(({ along, kind }) => [along - siteTypes[kind].gap, along + siteTypes[kind].gap]).sort(([a], [b]) => a - b);
+  const line = (from, to, offset, width, type) => {
+    for (const [left, right] of gaps) {
+      if (left >= to) break;
+      if (right <= from) continue;
+      if (left > from) marks.push({ street, from, to: left, offset, width, type });
+      from = right;
+    }
+    if (to > from) marks.push({ street, from, to, offset, width, type });
+  };
   if (street.center === 'double') {
     for (const side of [-1, 1]) line(begin, end, side * 0.16, 0.13, 'center');
   } else if (street.center === 'solid') line(begin, end, 0, 0.15, 'center');

@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
 import { MODES, getScenario } from '../game/catalog.mjs';
+import { observations } from '../game/observations.mjs';
 import { vehicleById } from '../game/vehicles.mjs';
 import { districtBounds } from '../game/district.mjs';
 import { buildRoadPolygons } from './road-geometry.mjs';
@@ -40,7 +41,7 @@ process.umask(0o077);
 const store = openStore(resolve(root, env.GAME_DB_PATH ?? `.game-data/${local ? 'local' : 'production'}.sqlite`));
 const mime = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
 const assets = new Map([
-  ...['app', 'catalog', 'advanced-driving', 'priority-driving', 'decisions', 'additional-decisions', 'city', 'district', 'moscow-layout', 'greater-moscow', 'parcels', 'simulation', 'traffic', 'vehicle-collision', 'road-markings', 'scene-layout', 'driving-coach', 'braking', 'safety-rules', 'crossing-driving', 'vehicles'].map((name) => [`assets/${name}.mjs`, [`game/${name}.mjs`, 'js']]),
+  ...['app', 'catalog', 'advanced-driving', 'priority-driving', 'decisions', 'additional-decisions', 'city', 'district', 'moscow-layout', 'greater-moscow', 'parcels', 'simulation', 'traffic', 'vehicle-collision', 'road-markings', 'scene-layout', 'driving-coach', 'braking', 'safety-rules', 'crossing-driving', 'road-sites', 'free-events', 'observations', 'vehicles'].map((name) => [`assets/${name}.mjs`, [`game/${name}.mjs`, 'js']]),
   ['assets/style.css', ['game/style.css', 'css']],
 ]);
 const godotDir = resolve(root, env.GAME_GODOT_BUILD ?? '.game-data/godot');
@@ -165,15 +166,31 @@ async function authenticate(request, response) {
   }
 }
 
-function normalizeAssignment(input) {
-  const { driveId, scenarioId, seed, origin: position } = input;
-  if (typeof driveId !== 'string' || !getScenario(scenarioId) || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff
-    || !position || ![position.x, position.z, position.yaw].every(Number.isFinite)
+function normalizeOrigin(position) {
+  if (!position || ![position.x, position.z, position.yaw].every(Number.isFinite)
     || position.x < districtBounds.minX || position.x > Math.max(200, districtBounds.maxX)
     || position.z < districtBounds.minZ || position.z > districtBounds.maxZ || Math.abs(position.yaw) > 7) {
+    throw new HttpError(400, 'Недопустимые координаты.');
+  }
+  return { x: position.x, z: position.z, yaw: position.yaw };
+}
+
+function normalizeAssignment(input) {
+  const { driveId, scenarioId, seed, origin } = input;
+  if (typeof driveId !== 'string' || !getScenario(scenarioId) || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) {
     throw new HttpError(400, 'Неизвестная ситуация или недопустимые параметры.');
   }
-  return { driveId, scenarioId, seed, origin: { x: position.x, z: position.z, yaw: position.yaw } };
+  return { driveId, scenarioId, seed, origin: normalizeOrigin(origin) };
+}
+
+function normalizeObservation(input) {
+  const { driveId, observationId, origin, evidence } = input;
+  if (typeof driveId !== 'string' || typeof observationId !== 'string' || !Object.hasOwn(observations, observationId)
+    || !evidence || ![evidence.seconds, evidence.speed].every((number) => Number.isFinite(number) && number >= 0)
+    || evidence.seconds > 86400 || evidence.speed > 130) {
+    throw new HttpError(400, 'Некорректное наблюдение за поездкой.');
+  }
+  return { driveId, observationId, origin: normalizeOrigin(origin), evidence: { speed: evidence.speed, seconds: evidence.seconds } };
 }
 
 function normalizeResult(input) {
@@ -253,6 +270,12 @@ const server = createServer(async (request, response) => {
       const attempt = store.assign(user, normalizeAssignment(await body(request)));
       if (!attempt) throw new HttpError(404, 'Поездка не найдена.');
       return json(response, 201, attempt);
+    }
+    const observation = path.match(/^api\/observations\/([\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})$/);
+    if (method === 'PUT' && observation) {
+      const result = store.observe(user, observation[1], normalizeObservation(await body(request)));
+      if (result.data) return json(response, result.status, result.data);
+      throw new HttpError(result.status, result.status === 404 ? 'Поездка не найдена.' : 'Запись уже существует.');
     }
     const attempt = path.match(/^api\/attempts\/([\da-f-]{36})$/);
     if (method === 'PUT' && attempt) {

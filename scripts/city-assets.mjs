@@ -6,6 +6,7 @@ import { cityDressing } from './landscape-layout.mjs';
 import { project } from '../game/simulation.mjs';
 import { roundaboutLayout } from '../game/priority-driving.mjs';
 import { controlledCrossingLine } from '../game/crossing-driving.mjs';
+import { siteTypes } from '../game/road-sites.mjs';
 import { markingStrip, roadMarkings } from '../game/road-markings.mjs';
 import { buildRoadPolygons } from '../server/road-geometry.mjs';
 
@@ -801,6 +802,24 @@ function signMap(kind, limit) {
         ctx.beginPath(); ctx.moveTo(96, 144); ctx.lineTo(96, 108); ctx.quadraticCurveTo(96, 96, 110, 96); ctx.lineTo(155, 96);
         ctx.lineWidth = 17; ctx.stroke();
       }
+    } else if (kind === 'rail-distance') {
+      ctx.fillStyle = '#fcf8ed'; ctx.fillRect(2, 2, 188, 188);
+      ctx.strokeStyle = '#30302e'; ctx.lineWidth = 6; ctx.strokeRect(7, 9, 178, 174);
+      ctx.fillStyle = '#282828'; ctx.font = 'bold 68px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('25 м', 96, 96);
+    } else if (kind === 'rail-gated' || kind === 'rail-open') {
+      for (const [top, bottom, left, color] of [[12, 164, 6, '#bd303a'], [38, 150, 30, '#fcf8ed']]) {
+        ctx.beginPath(); ctx.moveTo(96, top); ctx.lineTo(192 - left, bottom); ctx.lineTo(left, bottom); ctx.closePath();
+        ctx.fillStyle = color; ctx.fill();
+      }
+      ctx.fillStyle = '#30302e';
+      if (kind === 'rail-gated') {
+        for (const x of [70, 95, 120]) ctx.fillRect(x, 105, 5, 37);
+        for (const y of [111, 130]) ctx.fillRect(61, y, 70, 5);
+      } else {
+        ctx.fillRect(72, 112, 53, 16); ctx.fillRect(100, 91, 20, 25); ctx.fillRect(75, 102, 9, 14);
+        for (const x of [82, 105, 119]) { ctx.beginPath(); ctx.arc(x, 132, 6, 0, Math.PI * 2); ctx.fill(); }
+      }
     } else if (kind === 'bus-stop') {
       ctx.fillStyle = '#f8f6ee'; ctx.fillRect(21, 6, 150, 180);
       ctx.fillStyle = '#245993'; ctx.fillRect(26, 11, 140, 170);
@@ -941,6 +960,8 @@ function roadSign(parent, origin, side, along, kind, limit, plate = null) {
     backing.lineTo(0.472, 0.383);
     backing.lineTo(0, -0.458);
     backing.closePath();
+  } else if (kind === 'rail-gated' || kind === 'rail-open') {
+    backing.moveTo(0, 0.438); backing.lineTo(0.468, -0.354); backing.lineTo(-0.468, -0.354); backing.closePath();
   } else if (kind === 'crossing' || kind === 'bus-stop' || kind.startsWith('residential')) {
     const h = kind.startsWith('residential') ? 0.382 : 0.467;
     const w = kind === 'bus-stop' ? 0.4 : 0.467;
@@ -966,9 +987,10 @@ function roadSign(parent, origin, side, along, kind, limit, plate = null) {
   sign.scale.setScalar(1.03);
   frame.add(pole, panel, sign);
   if (plate) {
-    box(frame, 0.91, 0.76, 0.024, 0, 1.71, -0.012, 0x949d9a);
+    const distance = plate === 'rail-distance';
+    box(frame, 0.91, distance ? 0.36 : 0.76, 0.024, 0, 1.71, -0.012, 0x949d9a);
     const under = new THREE.Mesh(plane, signMap(plate));
-    under.scale.set(1, 1, 1);
+    under.scale.set(distance ? 0.91 : 1, distance ? 0.36 : 1, 1);
     under.position.set(0, 1.71, 0.005);
     frame.add(under);
   }
@@ -1134,8 +1156,7 @@ function railway(parent, origin, controlled) {
       box(cross, 0.91, 0.172, 0.05, 0, 0, 0, 0xb93b40).rotation.z = rotation;
       box(cross, 0.84, 0.09, 0.054, 0, 0, 0.002 * direction, 0xf2efe4).rotation.z = rotation;
     }
-    frame.add(cross);
-    if (!controlled) continue;
+    if (!controlled) { frame.add(cross); continue; }
     box(frame, 0.33, 1.14, 0.34, x, 0.57, z, 0xb24d43);
     box(frame, 0.68, 0.41, 0.19, x, 1.82, z - direction * 1.04, 0x292824);
     for (const dx of [-0.16, 0.16]) {
@@ -1163,7 +1184,9 @@ function railway(parent, origin, controlled) {
   }
   box(train, 0.23, 1.89, 2.54, 4.34, 1.46, 0, 0xb94442, true);
   frame.add(train);
-  return { gates, controls, train };
+  gates.forEach(({ gate }, i) => { gate.name = 'RailGate' + i; });
+  controls.forEach((light, i) => { light.name = 'RailSignal' + i; });
+  train.name = 'Train';
 }
 
 export function makeTransit(model) {
@@ -1203,7 +1226,6 @@ export function makeScenery(scenario, variant) {
   const ephemeral = new THREE.Group();
   let bulbs = [];
   let exitBulbs = [];
-  let crossingEquipment;
   if (['signal', 'left', 'flashing-junction', 'blocked-junction', 'arrow-right', 'traffic-officer', 'tram-priority-drive', 'finishing-green', 'second-light', 'yellow-signal'].includes(scenario.id)) {
     const arrow = scenario.id === 'arrow-right';
     bulbs = trafficSignal(ephemeral, origin, -8.6, false, arrow);
@@ -1236,11 +1258,6 @@ export function makeScenery(scenario, variant) {
   }
   if (scenario.id === 'mandatory-right') roadSign(ephemeral, origin, 7.9, -9.1, 'right');
   if (scenario.id === 'blocked-junction') junctionBox(ephemeral, origin);
-  if (['rail-crossing', 'unbarred-rail'].includes(scenario.id)) {
-    const controlled = scenario.id === 'rail-crossing';
-    crossingEquipment = railway(ephemeral, origin, controlled);
-    if (controlled) markStop(ephemeral, origin, -9);
-  }
   if (scenario.id === 'speed') {
     roadSign(ephemeral, origin, 7.8, -18, 'speed', variant.speedLimit);
     roadSign(ephemeral, origin, 7.8, 18, 'end');
@@ -1272,12 +1289,39 @@ export function makeScenery(scenario, variant) {
   }
   bulbs.forEach((bulb, i) => { bulb.name = 'MainSignal' + i; });
   exitBulbs.forEach((bulb, i) => { bulb.name = 'ExitSignal' + i; });
-  if (crossingEquipment) {
-    crossingEquipment.gates.forEach(({ gate }, i) => { gate.name = 'RailGate' + i; });
-    crossingEquipment.controls.forEach((light, i) => { light.name = 'RailSignal' + i; });
-    crossingEquipment.train.name = 'Train';
-  }
   return ephemeral;
+}
+
+export function makeSiteTemplates(limits) {
+  const origin = { x: 0, z: 0, yaw: 0 };
+  const reverse = { ...origin, yaw: Math.PI };
+  const templates = Object.fromEntries(Object.keys(siteTypes).map((id) => [id, new THREE.Group()]));
+  const { zebra, signalCrossing, gatedRail, openRail } = templates;
+  for (const root of [zebra, signalCrossing]) {
+    crossing(root, origin);
+    for (const approach of [origin, reverse]) roadSign(root, approach, 7.83, -2.35, 'crossing');
+  }
+  for (const [direction, approach] of [origin, reverse].entries()) {
+    const lights = trafficSignal(signalCrossing, approach, controlledCrossingLine);
+    lights.forEach((mesh, index) => { mesh.name = 'MainSignal' + (direction * 3 + index); });
+    markStop(signalCrossing, approach, controlledCrossingLine);
+  }
+  for (const [root, controlled] of [[gatedRail, true], [openRail, false]]) {
+    railway(root, origin, controlled);
+    for (const approach of [origin, reverse]) {
+      roadSign(root, approach, 8.02, -27, controlled ? 'rail-gated' : 'rail-open', null, 'rail-distance');
+      if (controlled) markStop(root, approach, -9);
+    }
+  }
+  busStop(templates.busStop, origin);
+  delete templates.speedZone;
+  for (const limit of limits) {
+    const group = new THREE.Group();
+    roadSign(group, origin, 7.85, -18, 'speed', limit);
+    roadSign(group, origin, 7.85, 18, 'end');
+    templates['speedZone' + limit] = group;
+  }
+  return Object.entries(templates).map(([id, group]) => { group.name = 'Site_' + id; return group; });
 }
 
 export function makeObstacle() {

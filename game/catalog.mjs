@@ -8,7 +8,7 @@ import { defaultVehicle } from './vehicles.mjs';
 export const CITY = 'first-city';
 export const VEHICLE = defaultVehicle.id;
 export const MODES = ['free_drive', 'scenario_practice'];
-export const CATALOG_VERSION = 7;
+export const CATALOG_VERSION = 8;
 export const SOURCE_REVISION = '4e9cb985dfe035a589e41c60d6af93359561849f';
 
 const originalDriving = [
@@ -93,7 +93,7 @@ export function variantOf(id, seed) {
     ...(id === 'pedestrian-green' ? { crossingGreenAt: 4.3 + preset * 0.19, walkingSpeed: 1.23 + preset * 0.06 } : {}),
     ...(id === 'white-cane' ? { walkingSpeed: 1.25 + preset * 0.075 } : {}),
     ...(id === 'school-bus-crossing' ? { startSpeed: 7.3 + preset * 0.2, walkingSpeed: 1.48 + preset * 0.08, childDelay: 0.3 + preset * 0.1 } : {}),
-    ...(id === 'crosswalk-queue' ? { queueRelease: 7.5 + preset * 0.65 } : {}),
+    ...(['crosswalk-queue', 'rail-queue'].includes(id) ? { queueRelease: 7.5 + preset * 0.65 } : {}),
     ...(id === 'unbarred-rail' ? { trainSpeed: 9 + preset * 0.65 } : {}),
   };
 }

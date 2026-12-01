@@ -4,7 +4,10 @@ import { mkdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { CATALOG_VERSION, CITY, VEHICLE, SOURCE_REVISION, describeResult, getScenario, variantOf } from '../game/catalog.mjs';
 
-const contentRevisions = { 1: SOURCE_REVISION, 2: SOURCE_REVISION, 3: SOURCE_REVISION, 4: SOURCE_REVISION, 5: SOURCE_REVISION, 6: SOURCE_REVISION, 7: SOURCE_REVISION };
+import { observations, observationRules } from '../game/observations.mjs';
+import { supportsFreeEvent } from '../game/road-sites.mjs';
+
+const contentRevisions = { 1: SOURCE_REVISION, 2: SOURCE_REVISION, 3: SOURCE_REVISION, 4: SOURCE_REVISION, 5: SOURCE_REVISION, 6: SOURCE_REVISION, 7: SOURCE_REVISION, 8: SOURCE_REVISION };
 
 const isoNow = () => new Date().toISOString();
 
@@ -47,6 +50,10 @@ export function openStore(path) {
   const insertAttempt = statement(`
     INSERT INTO attempts (id, drive_id, scenario_id, version, seed, origin, assigned_at) VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
+  const insertObservation = statement(`
+    INSERT INTO attempts (id, drive_id, scenario_id, version, seed, origin, assigned_at, result, outcome, shown, completed_at)
+    VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, 1, ?) ON CONFLICT(id) DO NOTHING
+  `);
   const endAttempt = statement('UPDATE attempts SET result = ?, outcome = ?, shown = ?, completed_at = ? WHERE id = ? AND result IS NULL');
   const latestScenarios = statement(`
     WITH outcome_by_recency AS (
@@ -55,7 +62,7 @@ export function openStore(path) {
         completed_at DESC, a.rowid DESC
       ) AS rank
       FROM attempts a JOIN drives d ON a.drive_id = d.id
-      WHERE d.user_id = ? AND outcome IS NOT NULL AND shown = 1 AND outcome != 'invalid'
+      WHERE d.user_id = ? AND outcome IS NOT NULL AND shown = 1 AND outcome NOT IN ('invalid', 'warning') AND coalesce(json_extract(a.result, '$.observation'), 0) = 0
     )
     SELECT scenario_id, CASE WHEN outcome IN ('passed', 'failed') THEN outcome ELSE 'seen' END AS last
     FROM outcome_by_recency WHERE rank = 1
@@ -70,6 +77,7 @@ export function openStore(path) {
     SELECT json_extract(rule.value, '$.rule') AS rule,
       sum(json_extract(rule.value, '$.outcome') = 'passed') AS passed,
       sum(json_extract(rule.value, '$.outcome') = 'failed') AS failed,
+      sum(json_extract(rule.value, '$.outcome') = 'warning') AS warned,
       max(a.completed_at) AS last_at
     FROM drives d JOIN attempts a ON a.drive_id = d.id, json_each(a.result, '$.rules') AS rule
     WHERE d.user_id = ? AND (? = 'all' OR d.mode = ?)
@@ -126,7 +134,7 @@ export function openStore(path) {
     },
     assign(userId, { driveId, scenarioId, seed, origin }) {
       const drive = driveById.get(driveId, userId);
-      if (!drive || (drive.mode === 'free_drive' && (getScenario(scenarioId).format === 'decision' || getScenario(scenarioId).practiceOnly))) return null;
+      if (!drive || (drive.mode === 'free_drive' && !supportsFreeEvent(scenarioId, origin))) return null;
       const id = randomUUID();
       insertAttempt.run(id, driveId, scenarioId, CATALOG_VERSION, seed, JSON.stringify(origin), isoNow());
       return { id };
@@ -134,6 +142,7 @@ export function openStore(path) {
     record(userId, id, input) {
       const row = attemptById.get(id, userId);
       if (!row) return { status: 404 };
+      if (observations[row.scenario_id]) return { status: 404 };
       const normalized = grade(row, input);
       if (!normalized) return { status: 400 };
       const result = JSON.stringify(normalized);
@@ -141,6 +150,20 @@ export function openStore(path) {
       const stored = attemptById.get(id, userId);
       const same = stored.result === result || (row.result && input.outcome && Object.entries(input).every(([key, value]) => JSON.stringify(JSON.parse(stored.result)[key]) === JSON.stringify(value)));
       return same ? { status: 200, data: serialize(stored) } : { status: 409 };
+    },
+    observe(userId, id, { driveId, observationId, origin, evidence }) {
+      const drive = driveById.get(driveId, userId);
+      if (drive?.mode !== 'free_drive') return { status: 404 };
+      const definition = observations[observationId];
+      const result = JSON.stringify({ outcome: definition.outcome, observation: true, shown: true, evidence,
+        violations: definition.outcome === 'failed' ? [observationId] : [], rules: observationRules(definition) });
+      const position = JSON.stringify(origin);
+      const time = isoNow();
+      insertObservation.run(id, driveId, observationId, CATALOG_VERSION, position, time, result, definition.outcome, time);
+      const row = attemptById.get(id, userId);
+      if (!row) return { status: 404 };
+      return row.drive_id === driveId && row.scenario_id === observationId && row.origin === position && row.result === result
+        ? { status: 200, data: serialize(row) } : { status: 409 };
     },
     progress(userId, mode, offset, format = 'all') {
       const filter = [userId, mode, mode, format, format];

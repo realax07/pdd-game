@@ -3,12 +3,13 @@ import { createCanvas, CanvasElement } from '@napi-rs/canvas';
 import { Blob } from 'node:buffer';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { buildCity, makeActorTemplates, makeObstacle, makeScenery, makeTransit } from './city-assets.mjs';
+import { buildCity, makeActorTemplates, makeObstacle, makeScenery, makeSiteTemplates, makeTransit } from './city-assets.mjs';
 import { drivingScenarios, variantOf } from '../game/catalog.mjs';
 import { sceneryTemplate, vehicleTemplate } from '../game/scene-layout.mjs';
 import { buildSidewalkPaths } from '../server/road-geometry.mjs';
 import { sidewalkHeight } from '../game/district.mjs';
 import { schoolBus } from '../game/crossing-driving.mjs';
+import { roadSites } from '../game/road-sites.mjs';
 
 // Three's build-time exporter expects these browser APIs for canvas-backed sign textures.
 globalThis.document = { createElement() {
@@ -64,6 +65,8 @@ for (const { color, model } of samples) {
 await bake('models', models);
 
 const scenery = new THREE.Scene();
+const limits = new Set(roadSites.flatMap(({ limit }) => limit ? [limit] : []));
+scenery.add(...makeSiteTemplates(limits));
 for (const scenario of drivingScenarios) {
   const variants = new Map();
   for (let i = 0; i < 4; i++) {

@@ -70,7 +70,12 @@ test('встречные направления отделены сплошны�
   for (const street of streets.filter(({ center }) => center)) {
     const lines = roadMarkings.filter((mark) => mark.street === street);
     const center = lines.filter(({ type }) => type === 'center');
-    assert.equal(center.length, street.center === 'double' ? 2 : 1);
+    const offsets = Map.groupBy(center, ({ offset }) => offset);
+    assert.deepEqual([...offsets.keys()], street.center === 'double' ? [-0.16, 0.16] : [0]);
+    if (street.center === 'double') {
+      const extents = (offset) => offsets.get(offset).map(({ from, to }) => [from, to]);
+      assert.deepEqual(extents(-0.16), extents(0.16));
+    }
     for (const line of center) {
       assert.ok(line.from > street.half && line.to < street.length - street.half);
       assert.ok(markingStrip(line).flat().every((point) => roadDistance(point) < 0));

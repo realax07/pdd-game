@@ -21,7 +21,6 @@ const nodes = Object.fromEntries(Object.entries({
 
 export const HALF_ROAD = 7.3;
 export const start = { ...nodes.square, yaw: 0 };
-export const trainingStreet = { x: 0, z: -41, yaw: 0 };
 export const roundaboutOrigin = { ...nodes.circle, yaw: 0 };
 
 const entries = [
@@ -106,6 +105,8 @@ export const streets = entries.map(([id, from, to, half, via]) => {
 });
 const streetById = new Map(streets.map((street) => [street.id, street]));
 const coreStreetCount = streets.length - newStreets.length - suburbanStreets.length;
+
+export const trainingStreet = alongPath(streetById.get('dmitrovskoe'), 77);
 
 export function alongPath(path, distance) {
   const clamped = clamp(distance, 0, path.length);
@@ -306,18 +307,18 @@ function reservePlots(candidates) {
 export const landmarks = reservePlots(landmarkParcels);
 export const parks = reservePlots(parkCandidates);
 
-export function markedStreetAt(p) {
+export function streetAt(p, previous) {
   let match = null;
   for (const { span, street, half } of roadEdgesAt(p)) {
-    if (!street?.center) continue;
+    if (!street) continue;
     const alignment = Math.cos(p.yaw - span.yaw);
-    if (Math.abs(alignment) < 0.85) continue;
+    if (Math.abs(alignment) < 0.85 && previous?.street !== street) continue;
     const { t, distance2 } = distanceToSpan(p, span);
     if (distance2 > half ** 2 || distance2 >= (match?.distance2 ?? Infinity)) continue;
-    const direction = Math.sign(alignment);
+    const direction = Math.abs(alignment) < 0.85 ? previous.direction : Math.sign(alignment);
     const onCenter = mix(span.from, span.to, t);
     const side = direction * (Math.sin(span.yaw) * (p.z - onCenter.z) - Math.cos(span.yaw) * (p.x - onCenter.x));
-    match = { street, direction, side, along: span.start + t * span.span, distance2 };
+    match = { street, direction, side, yaw: span.yaw + (direction < 0 ? Math.PI : 0), along: span.start + t * span.span, distance2 };
   }
   return match;
 }
@@ -400,22 +401,6 @@ export function obstructionAt(p, radius = 0) {
   if (intersectsBuilding(p, radius)) return 'building';
   return null;
 }
-
-const freightAvenue = streetById.get('freight-avenue');
-const freightAnchor = alongPath(freightAvenue, freightAvenue.length / 2);
-const streetAnchors = streets.slice(coreStreetCount).filter(({ id, half }) => half >= 7.3 && !id.endsWith('-bridge'))
-  .flatMap(({ spans }) => {
-    const { from, to, span, yaw } = spans.reduce((longest, edge) => edge.span > longest.span ? edge : longest);
-    if (span < 64) return [];
-    const position = mix(from, to, 0.5);
-    const reverse = Math.atan2(-Math.sin(yaw), -Math.cos(yaw));
-    return [{ ...position, yaw }, { ...position, yaw: reverse }];
-  });
-export const scenariosAt = {
-  junction: [nodes.square, nodes.market].flatMap((node) => [0, Math.PI / 2, Math.PI, -Math.PI / 2].map((yaw) => ({ ...node, yaw }))),
-  street: [...[-128, -41, 56].flatMap((z) => [0, Math.PI].map((yaw) => ({ x: 0, z, yaw }))),
-    freightAnchor, { ...freightAnchor, yaw: freightAnchor.yaw + Math.PI }, ...streetAnchors],
-};
 
 function districtLoop(ids) {
   let position;

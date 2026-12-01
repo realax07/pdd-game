@@ -138,7 +138,7 @@ export function scriptedTraffic(episode) {
     || (actor.along < -29 && id === 'left') || actor.along > 30);
   return {
     id: actor.id, x: actor.x, z: actor.z, yaw: actor.yaw,
-    speed, brake: episode.actorBraking || id === 'crosswalk-queue' && speed === 0,
+    speed, brake: episode.actorBraking || ['crosswalk-queue', 'rail-queue'].includes(id) && speed === 0,
     readyToMerge, model: actor.kind === 'bus' ? 'bus' : 'crossover', color: 0xb67955,
     indicator: actor.indicator, ...(actor.length ? { length: actor.length, width: actor.width } : {}),
   };

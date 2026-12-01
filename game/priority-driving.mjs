@@ -2,7 +2,7 @@ export const roundaboutLayout = { inner: 8.1, outer: 17.9, lane: 13.5, entry: -1
 
 export const priorityDriving = [
   {
-    id: 'roundabout-drive', title: 'Въезд на круг и первый съезд', category: 'Перекрёстки', location: 'junction', practiceOnly: true, layout: 'roundabout', startSide: 4.9,
+    id: 'roundabout-drive', title: 'Въезд на круг и первый съезд', category: 'Перекрёстки', location: 'junction', layout: 'roundabout', startSide: 4.9,
     rules: ['13.11(1)', 'sign:4.3'],
     instruction: 'Уступите автомобилю на круге, въезжайте в направлении стрелок и сверните на первом съезде.',
     pass: 'Вы выбрали свободный интервал, въехали на круг в указанном направлении и воспользовались первым съездом.',
@@ -19,14 +19,14 @@ export const priorityDriving = [
     fail: 'Со стороны груди или спины при опущенных либо разведённых руках проезд запрещён. Поднятая рука также запрещает движение в условиях этой попытки. Приоритет имеет сигнал регулировщика.',
   },
   {
-    id: 'tram-priority-drive', title: 'Трамвай на регулируемом перекрёстке', category: 'Маршрутный транспорт', location: 'junction', practiceOnly: true,
+    id: 'tram-priority-drive', title: 'Трамвай на регулируемом перекрёстке', category: 'Маршрутный транспорт', location: 'junction',
     rules: ['13.6'],
     instruction: 'Езжайте прямо на зелёный. Прежде чем выехать на пересечение, пропустите трамвай с разрешающим сигналом.',
     pass: 'Вы пропустили трамвай, которому одновременно с вами разрешено движение.',
     fail: 'При одновременном разрешении проезда трамвай в этих условиях имеет преимущество. Въезд создал конфликт траекторий.',
   },
   {
-    id: 'bus-departure-drive', title: 'Автобус отъезжает от остановки', category: 'Маршрутный транспорт', location: 'street', practiceOnly: true,
+    id: 'bus-departure-drive', title: 'Автобус отъезжает от остановки', category: 'Маршрутный транспорт', location: 'street',
     rules: ['18.3', 'sign:5.16', 'marking:1.17.1'],
     instruction: 'Автобус у обозначенной остановки включит левый поворотник. Освободите ему место для выезда в вашу полосу.',
     pass: 'Автобус смог начать движение от обозначенной остановки без помех с вашей стороны.',

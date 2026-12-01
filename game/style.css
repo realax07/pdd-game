@@ -166,7 +166,7 @@ select {
 .state { font-weight: 650; font-size: 0.875rem; color: var(--muted); }
 .state.passed { color: var(--accent); }
 .state.failed, .state.invalid { color: var(--danger); }
-.state.seen { color: var(--warning); }
+.state.seen, .state.warning { color: var(--warning); }
 .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
 .metrics > div { display: grid; gap: 5px; padding: 13px 17px; }
 .metrics span { color: var(--muted); font-size: 0.875rem; }
@@ -234,6 +234,12 @@ kbd { background: #2d4146; border: 1px solid #526262; border-radius: 4px; color:
 .result-point { background: var(--muted); flex: 0 0 7px; height: 7px; margin-top: 8px; border-radius: 50%; }
 .result-point.passed { background: var(--accent); }
 .result-point.failed { background: var(--danger); }
+.result-point.warning { background: var(--warning); }
+.map-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: 0.8rem; }
+.map-legend span::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 5px; background: #f1f0df; }
+.map-legend span:nth-child(2)::before { background: #ff8e86; }
+.map-legend span:nth-child(3)::before { background: #85c5ef; }
+.map-legend span:nth-child(4)::before { background: #d9afed; }
 .controls-list { display: grid; grid-template-columns: 1fr auto; gap: 11px; }
 .controls-list dd { margin: 0; }
 .notice { position: fixed; z-index: 8; right: 16px; bottom: 16px; max-width: min(410px, calc(100vw - 32px)); border: 1px solid #ab8763; background: #302b24; color: #ffe0b5; padding: 12px 16px; border-radius: 9px; }

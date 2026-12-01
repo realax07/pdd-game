@@ -1,0 +1,86 @@
+import { alongPath, obstructionAt, riverDistance, streets, surfaceAt } from './district.mjs';
+import { project } from './simulation.mjs';
+
+export const siteTypes = {
+  zebra: { events: ['pedestrian', 'crosswalk-queue'], twoWay: true, gap: 1.8 },
+  signalCrossing: { events: ['pedestrian-green'], twoWay: true, gap: 1.8 },
+  gatedRail: { events: ['rail-crossing', 'rail-queue'], twoWay: true, gap: 2 },
+  openRail: { events: ['unbarred-rail', 'rail-queue'], twoWay: true, gap: 2 },
+  busStop: { events: ['bus-departure-drive'] },
+  speedZone: { events: [] },
+};
+
+const rails = [
+  ['freight-avenue', 47, 'gatedRail'], ['entuziastov', 237, 'openRail'],
+  ['dmitrovskoe', 233, 'openRail'], ['leninsky', 189, 'gatedRail'],
+  ['kutuzovsky-upper', 242, 'openRail'], ['brateevo', 321, 'gatedRail'],
+];
+const streetById = new Map(streets.map((street) => [street.id, street]));
+const sites = [];
+
+function place(street, along, kind, options = {}) {
+  const origin = alongPath(street, along);
+  sites.push({ id: `${kind}:${street.id}:${Math.round(along)}`, street, along, kind, origin, ...options });
+}
+
+place(streetById.get('boulevard'), 45, 'zebra');
+place(streetById.get('market-street'), 53, 'signalCrossing');
+place(streetById.get('station'), 35, 'speedZone', { limit: 40 });
+for (const [id, along, kind] of rails) place(streetById.get(id), along, kind);
+
+// The placements are derived from the street plan only and are identical in every drive.
+const types = ['zebra', 'busStop', 'zebra', 'speedZone', 'signalCrossing', 'busStop'];
+let index = 0;
+for (const street of streets) {
+  if (street.half !== 7.3 || street.id.includes('bridge') || street.id.startsWith('circle')) continue;
+  const span = street.spans.reduce((longest, candidate) => candidate.span > longest.span ? candidate : longest);
+  if (span.span < 73) continue;
+  const along = span.start + span.span / 2;
+  const point = alongPath(street, along);
+  if (sites.some(({ origin }) => Math.hypot(origin.x - point.x, origin.z - point.z) < 112)) continue;
+  const kind = types[index % types.length];
+  const direction = index % 4 < 2 ? 1 : -1;
+  const origin = { ...point, yaw: point.yaw + (direction === -1 ? Math.PI : 0) };
+  const clear = [-1, 1].every((side) => [-22, -9, 0, 9, 22].every((distance) => {
+    const pole = project(origin, side * 8.25, distance);
+    return surfaceAt(pole).type === 'sidewalk' && !obstructionAt(pole, 0.6) && riverDistance(pole) > 3;
+  }));
+  if (!clear) continue;
+  place(street, along, kind, { direction, ...(kind === 'speedZone' ? { limit: index % 2 ? 30 : 40 } : {}) });
+  index++;
+}
+
+export const roadSites = sites;
+
+export function siteApproaches(site) {
+  const direction = site.direction ?? 1;
+  const directions = siteTypes[site.kind].twoWay ? [1, -1] : [direction];
+  return directions.map((heading) => ({
+    direction: heading,
+    origin: { ...site.origin, yaw: site.origin.yaw + (heading < 0 ? Math.PI : 0) },
+  }));
+}
+
+export const unboundEvents = ['white-cane', 'emergency-stop'];
+export const freeEvents = new Set([...Object.values(siteTypes).flatMap(({ events }) => events), ...unboundEvents]);
+
+export function supportsFreeEvent(id, position) {
+  if (!freeEvents.has(id)) return false;
+  if (unboundEvents.includes(id)) return true;
+  return roadSites.some((site) => siteTypes[site.kind].events.includes(id) && siteApproaches(site).some(({ origin }) =>
+    Math.hypot(origin.x - position.x, origin.z - position.z) < 0.01 && Math.cos(origin.yaw - position.yaw) > 0.999));
+}
+
+export function siteClearance(site) {
+  if (site.kind.endsWith('Rail')) return [
+    { ...site.origin, width: 130, depth: 6.5 },
+    ...siteApproaches(site).flatMap(({ origin }) => [-27, -5.35].map((distance) => ({
+      ...project(origin, 8.02, distance), yaw: origin.yaw, width: 1.6, depth: 2,
+    }))),
+  ];
+  return siteApproaches(site).flatMap(({ origin }) => {
+    const along = site.kind === 'busStop' ? [4.5] : site.kind === 'speedZone' ? [-18, 18] : [-2.35, -5.6];
+    return along.map((distance) => ({ ...project(origin, site.kind === 'busStop' ? 8.71 : 7.85, distance),
+      yaw: origin.yaw, width: site.kind === 'busStop' ? 2 : 1.3, depth: site.kind === 'busStop' ? 4.2 : 1.3 }));
+  });
+}
