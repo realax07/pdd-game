@@ -90,12 +90,15 @@ test('проверка автошколы, изоляция, повторная 
   assert.deepEqual(new Set(Object.keys(ruleLinks)), new Set(scenarios.flatMap(({ rules }) => rules.map(ruleId))));
   assert.equal(ruleLinks['rule:13.11(1)'], '/cabinet#/rules/13?point=13.11%281%29');
   assert.equal(ruleLinks[ruleId('2.4')], '/pdd/priority/yield');
+  assert.equal(ruleLinks['rule:2.4'], '/cabinet#/rules/2?point=2.4');
+  assert.equal(ruleLinks['rule:2.1.1(2)'], '/cabinet#/rules/2?point=2.1.1%282%29');
   assert.equal(ruleLinks[ruleId('3.24')], '/pdd/signs/3.24');
   assert.equal(ruleLinks['marking:1.14.1'], '/pdd/markings?number=1.14.1&show=example');
   const cookieHeader = signedIn.headers.get('Set-Cookie');
   assert.match(cookieHeader, /Path=\/game\/; HttpOnly; SameSite=Lax; Secure/);
   const cookie = cookieHeader.split(';')[0];
   assert.equal((await read('assets/catalog.mjs', { cookie })).status, 200);
+  assert.equal((await read('assets/additional-decisions.mjs', { cookie })).status, 200);
   assert.equal((await read('assets/district.mjs', { cookie })).status, 200);
   assert.equal((await read('assets/traffic.mjs', { cookie })).status, 200);
   const engine = await read('assets/godot/pdd.wasm', { cookie });
@@ -151,6 +154,13 @@ test('проверка автошколы, изоляция, повторная 
   assert.deepEqual(decisions.totals, { failed: 1 });
   assert.equal(decisions.history[0].scenarioId, 'blue-siren');
   assert.deepEqual((await (await read('api/progress?format=driving', { token: 'fixture-token-a' })).json()).history.map((row) => row.scenarioId), ['speed']);
+
+  const newDecision = await (await read('api/attempts', { method: 'POST', token: 'fixture-token-a', data: { ...params, scenarioId: 'pdd-2-4' } })).json();
+  const newResult = await (await read(`api/attempts/${newDecision.id}`, { method: 'PUT', token: 'fixture-token-a', data: { answer: 0 } })).json();
+  assert.equal(newResult.outcome, 'passed');
+  assert.equal(newResult.rules[0].rule, 'rule:2.4');
+  const newProgress = await (await read('api/progress?format=decision', { token: 'fixture-token-a' })).json();
+  assert.ok(newProgress.summary.some(({ rule, passed }) => rule === 'rule:2.4' && passed === 1));
 
   upstreamAvailable = false;
   assert.equal((await read('api/progress', { token: 'fixture-token-a' })).status, 503);

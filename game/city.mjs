@@ -7,7 +7,7 @@ import { sceneryTemplate, vehicleTemplate } from './scene-layout.mjs';
 import { defaultVehicle, vehicles } from './vehicles.mjs';
 
 const tyreRadius = new Map(vehicles.map(({ model, tyreRadius }) => [model, tyreRadius]));
-import { controlledCrossingLine, unbarredRail, unbarredStop, zebraEdge } from './crossing-driving.mjs';
+import { controlledCrossingLine, schoolBus, unbarredRail, unbarredStop, zebraEdge } from './crossing-driving.mjs';
 
 async function startGodot(canvas) {
   const configuration = await fetch(new URL('./godot/export.json', import.meta.url));
@@ -93,6 +93,7 @@ export async function createWorld(canvas) {
     let stopLine = stoppage ? -6.8 : kind === 'second-light' && episode.seconds < episode.variant.redSeconds ? 9.1 : null;
     if (kind === 'pedestrian-green' && (episodeSignal(episode) === 'red' || episodeActor(episode).side > -0.85)) stopLine = controlledCrossingLine + 1.5;
     if (kind === 'white-cane' && episodeActor(episode).side > -0.85) stopLine = -zebraEdge + 1.5;
+    if (kind === 'school-bus-crossing' && episodeActor(episode).side > -0.85) stopLine = schoolBus.crossingAt;
     if (kind === 'unbarred-rail' && unbarredRail(episode).closed) stopLine = unbarredStop + 1.5;
     if (stopLine !== null) {
       for (const lane of [1.83, 5.25]) {
@@ -168,6 +169,11 @@ export async function createWorld(canvas) {
         model: 'crossover', color: 0x58728a, length: 4.76, width: 1.99, brake: true };
       if (spawnIsClear(stopped, player)) staticVehicle = stopped;
     }
+    if (episode?.scenario.id === 'school-bus-crossing' && !staticVehicle) {
+      const stopped = { ...schoolBus, ...project(episode.origin, schoolBus.side, schoolBus.along), id: 'school-bus',
+        yaw: episode.origin.yaw, speed: 0, hazards: true };
+      if (spawnIsClear(stopped, player)) staticVehicle = stopped;
+    }
     if (actor && ['tram', 'circle-car', 'barrier'].includes(actor.kind)) {
       const model = actor.kind === 'tram' ? 'tram' : 'hatch';
       const next = { ...episodeVehicle(episode, actor), model, color: 0xb85448, brake: episode.actorBraking };
@@ -206,7 +212,7 @@ export async function createWorld(canvas) {
     let pedestrian = null;
     if (actor?.kind === 'person') {
       const point = project(episode.origin, actor.side, actor.along);
-      pedestrian = { ...point, y: surfaceAt(point).y, yaw: actor.yaw, cane: Boolean(actor.cane),
+      pedestrian = { ...point, y: surfaceAt(point).y, yaw: actor.yaw, cane: Boolean(actor.cane), scale: actor.scale ?? 1,
         walking: actor.walking ?? (episode.seconds > 0.1 && actor.side > -8.79) };
     }
     if (player && dt > 0 && document.visibilityState === 'visible') {

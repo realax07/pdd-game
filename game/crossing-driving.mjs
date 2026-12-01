@@ -24,6 +24,16 @@ export const crossingDriving = [
     fail: 'Пешеход с белой тростью имеет преимущество и вне обозначенного перехода.',
   },
   {
+    id: 'school-bus-crossing', title: 'Ребёнок выходит из-за школьного автобуса', category: 'Пешеходы',
+    location: 'street', practiceOnly: true, startDistance: 27, rules: ['14.7'],
+    instruction: 'Впереди школьный автобус с аварийкой. Снизьте скорость и уступите ребёнку, выходящему из-за автобуса.',
+    pass: 'Вы замедлились у школьного автобуса и позволили ребёнку безопасно пройти.',
+    failures: {
+      approach: ['При приближении к остановившемуся школьному автобусу с аварийкой нужно снизить скорость.', ['14.7']],
+      pedestrian: ['При необходимости остановитесь и пропустите детей перед продолжением движения.', ['14.7']],
+    },
+  },
+  {
     id: 'residential-pedestrian', title: 'Пешеход на проезжей части в жилой зоне', category: 'Пешеходы', location: 'street', practiceOnly: true,
     rules: ['10.2', '17.1'],
     instruction: 'В жилой зоне снизьте скорость до 20 км/ч. Уступите пешеходу, идущему по проезжей части.',
@@ -48,6 +58,7 @@ export const crossingDriving = [
 export const zebraEdge = 1.7;
 export const controlledCrossingLine = -5.6;
 export const unbarredStop = -10.74;
+export const schoolBus = { side: 5.72, along: -7.1, crossingAt: 0.9, length: 11.8, width: 2.51, model: 'schoolbus', color: 0xe9b238 };
 
 export function crossingSignal(episode) {
   return episode.seconds < episode.variant.crossingGreenAt ? 'red' : 'green';
@@ -61,6 +72,12 @@ export function unbarredRail(episode) {
 export function crossingActor(episode, time) {
   const { id } = episode.scenario;
   const yaw = episode.origin.yaw;
+  if (id === 'school-bus-crossing') {
+    const walking = Math.max(0, time - (episode.schoolArrival ?? Infinity) - episode.variant.childDelay);
+    const side = Math.max(-8.8, 8.5 - walking * episode.variant.walkingSpeed);
+    return { side, along: schoolBus.crossingAt, yaw: yaw + Math.PI / 2, kind: 'person',
+      scale: 0.74, walking: walking > 0 && side > -8.8 };
+  }
   if (id === 'crosswalk-queue') {
     const afterRelease = Math.max(0, time - episode.variant.queueRelease);
     const speed = Math.min(6.4, afterRelease * 2.4);
@@ -111,6 +128,20 @@ export function evaluateCrossing(episode, { along, side, front, kph, car, actor,
       if (inLane && approachingPedestrian(1.2) && actor.side > side - 1.45) fail();
       if (inLane && rear >= 2) return finish();
       break;
+    case 'school-bus-crossing': {
+      const passingLane = side > 0 && side < 3.55;
+      if (inLane && front >= -16) episode.schoolArrival ??= episode.seconds;
+      if (passingLane && !episode.committed) {
+        episode.approachSpeed = Math.max(episode.approachSpeed ?? 0, kph);
+        if (front >= schoolBus.crossingAt - 3.2 && forward) {
+          if (kph > 14 && episode.approachSpeed - kph < 2.5) fail('approach');
+          episode.committed = true;
+        }
+      }
+      if (passingLane && approachingPedestrian(1.25) && actor.side > side - 1.55) fail('pedestrian');
+      if (episode.committed && passingLane && rear >= schoolBus.crossingAt + 2.4) return finish();
+      break;
+    }
     case 'residential-pedestrian':
       if (front >= -18 && rear < 18 && kph > 20.5) fail('speed');
       if (inLane && approachingPedestrian(1.8) && Math.abs(actor.side - side) < 1.62) fail('pedestrian');

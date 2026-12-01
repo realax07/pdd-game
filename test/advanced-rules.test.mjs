@@ -147,5 +147,9 @@ test('у каждого упражнения есть исходная пози�
   assert.ok(drivingScenarios.some(({ layout }) => layout === 'roundabout'));
   const linkedRules = [...entries.values()].filter(({ id, status }) => id.startsWith('rule:') && status === 'partial');
   assert.equal(coverage.coverage.rule.linked, linkedRules.length);
+  const referencesOnly = [...entries.values()].filter(({ id, status }) => id.startsWith('rule:') && status === 'reference');
+  assert.deepEqual(referencesOnly.map(({ id }) => id), ['rule:1.5(1)', 'rule:2.1', 'rule:2.3', 'rule:19.8', 'rule:19.9']);
+  assert.equal(linkedRules.length + referencesOnly.length, coverage.counts.rule);
+  assert.equal(coverage.coverage.rule.review, 0);
   assert.ok(coverage.coverage['rule-case'].review > 0);
 });

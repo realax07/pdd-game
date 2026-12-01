@@ -24,6 +24,8 @@ if (revision === SOURCE_REVISION) {
 const byChapter = [
   17, 16, 12, 12, 16, 10, 13, 10, 11, 11, 11, 13, 10, 12, 13, 11, 12, 12, 13, 15, 15, 15, 15, 15, 15, 15,
 ];
+// These numbers introduce the driver duties listed in the following subpoints.
+const ruleHeadings = new Set(['2.1', '2.3']);
 const fileList = (directory) => readdirSync(join(corpus, directory)).filter((name) => name.endsWith('.md')).sort();
 const counts = {};
 
@@ -58,8 +60,9 @@ for (const name of fileList('pravila').sort((a, b) => Number(a.match(/\d+/)[0]) 
   if (!parts.length || parts.some(({ id }) => Number(id.split('.')[0]) !== chapter)) throw new Error(`Проверьте нумерацию в ${path}`);
   for (const { id, line, end, status } of parts) {
     const task = byChapter[chapter - 1] ?? 2;
-    add('rule', id, location(path, line, end), task, status);
-    if (status === 'reference') continue;
+    const reference = status === 'reference' || ruleHeadings.has(id);
+    add('rule', id, location(path, line, end), task, reference ? 'reference' : status);
+    if (reference) continue;
     for (let number = line; number <= end; number++) {
       const text = lines[number - 1].trim();
       if (text.startsWith('(') || text.startsWith('<') || text.startsWith('>') || /^(?:\[|Популярные|Подробнее)/.test(text)) continue;

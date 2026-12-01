@@ -70,6 +70,39 @@ test('the white cane grants priority before the pedestrian enters the lane', () 
   assert.equal(safe.move(5).outcome, 'passed');
 });
 
+test('школьный автобус требует отдельно снизить скорость и уступить ребёнку', () => {
+  const fast = exercise('school-bus-crossing');
+  fast.move(-13, { speed: 8 });
+  fast.move(-7, { speed: 8, dt: 8 });
+  fast.move(-4, { speed: 8 });
+  assert.deepEqual(fast.move(7, { speed: 8 }).violations, ['approach']);
+
+  const early = exercise('school-bus-crossing');
+  early.move(-13, { speed: 8 });
+  early.move(-4, { speed: 2, dt: 2 });
+  early.move(-1.5, { speed: 2 });
+  const failure = early.move(7, { speed: 2 });
+  assert.deepEqual(failure.violations, ['pedestrian']);
+  assert.deepEqual(describeResult(early.episode.scenario, failure.outcome, failure.violations).map(({ rule }) => rule), ['14.7']);
+
+  const both = exercise('school-bus-crossing');
+  both.move(-13, { speed: 8 });
+  both.move(-1.5, { speed: 8, dt: 2 });
+  const bothFailures = both.move(7, { speed: 8 });
+  assert.deepEqual(bothFailures.violations, ['approach', 'pedestrian']);
+  const feedback = describeResult(both.episode.scenario, bothFailures.outcome, bothFailures.violations);
+  assert.equal(feedback.length, 1);
+  assert.match(feedback[0].reason, /снизить скорость.*пропустите детей/);
+
+  const safe = exercise('school-bus-crossing', 3);
+  safe.wait(-4, 0.1);
+  assert.equal(episodeActor(safe.episode).walking, false);
+  safe.wait(-4, 8);
+  assert.ok(episodeActor(safe.episode).side < 0);
+  safe.move(-3, { speed: 2 });
+  assert.equal(safe.move(7, { speed: 2 }).outcome, 'passed');
+});
+
 test('the residential exercise reports speeding and failure to yield separately', () => {
   const early = exercise('residential-pedestrian');
   early.move(-2, { speed: 6 });

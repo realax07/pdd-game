@@ -110,12 +110,13 @@ function lamp(color, emissive = color, intensity = 0.55) {
 }
 
 function transitVehicle(type) {
-  const bus = type === 'bus';
+  const school = type === 'schoolbus';
+  const bus = type === 'bus' || school;
   const group = new THREE.Group();
   const length = bus ? 11.8 : 12.6;
   const width = bus ? 2.51 : 2.62;
-  const accent = bus ? 0x22727f : 0x9d333d;
-  const shell = bus ? 0xc4d3ca : 0xd0cdc0;
+  const accent = school ? 0xb7722b : bus ? 0x22727f : 0x9d333d;
+  const shell = school ? 0xe9b238 : bus ? 0xc4d3ca : 0xd0cdc0;
   const dark = 0x223940;
   const end = length / 2;
   group.userData.wheels = [];
@@ -168,11 +169,33 @@ function transitVehicle(type) {
   const destination = canvasTexture(192, 32, (ctx, w, h) => {
     ctx.fillStyle = '#172a2b'; ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = '#ffe09e'; ctx.font = 'bold 22px sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
-    ctx.fillText(bus ? '24  РЫНОК' : '3  ВОКЗАЛ', w / 2, h / 2, w - 15);
+    ctx.fillText(school ? 'ШКОЛЬНЫЙ' : bus ? '24  РЫНОК' : '3  ВОКЗАЛ', w / 2, h / 2, w - 15);
   });
   const display = new THREE.Mesh(plane, new THREE.MeshBasicMaterial({ map: destination }));
   display.scale.set(1.62, 0.23, 1);
   display.position.set(0, 2.87, end + 0.048);
+  if (school) {
+    const sign = canvasTexture(96, 96, (ctx, w, h) => {
+      ctx.fillStyle = '#b92d32'; ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#f9d843'; ctx.fillRect(8, 8, w - 16, h - 16);
+      ctx.fillStyle = '#212b32'; ctx.strokeStyle = '#212b32'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+      for (const [x, y, height] of [[35, 29, 34], [62, 37, 25]]) {
+        ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(x, y + 9); ctx.lineTo(x - 3, y + height);
+        ctx.lineTo(x + 7, y + height + 12); ctx.moveTo(x - 3, y + height);
+        ctx.lineTo(x - 12, y + height + 9); ctx.moveTo(x, y + 13);
+        ctx.lineTo(x + 12, y + 18); ctx.moveTo(x, y + 13); ctx.lineTo(x - 9, y + 20); ctx.stroke();
+      }
+    });
+    const plate = new THREE.MeshBasicMaterial({ map: sign });
+    for (const direction of [-1, 1]) {
+      const plaque = new THREE.Mesh(plane, plate);
+      plaque.scale.setScalar(direction === -1 ? 0.48 : 0.29);
+      plaque.position.set(direction === -1 ? 0.71 : -0.83, 1.65, direction * (end + 0.048));
+      plaque.rotation.y = direction === -1 ? Math.PI : 0;
+      group.add(plaque);
+    }
+  }
   group.add(display);
   return group;
 }

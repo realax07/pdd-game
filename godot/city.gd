@@ -222,7 +222,7 @@ func _move_traffic(vehicles: Array) -> void:
 		if not _traffic.has(id):
 			var template: String = row[1]
 			var sections := template.split("_", true, 1)
-			if sections.size() == 2 and not sections[0] in ["bus", "tram"]:
+			if sections.size() == 2 and not sections[0] in ["bus", "schoolbus", "tram"]:
 				_traffic[id] = _new_car(sections[0], Color.from_string("#" + sections[1].lpad(6, "0"), Color.WHITE))
 			else:
 				var model := _instantiate(_models, template)
@@ -240,6 +240,7 @@ func _show_pedestrian(pose: Variant, time: float) -> void:
 	if _pedestrian.visible:
 		_pedestrian.position = Vector3(pose.x, pose.y, pose.z)
 		_pedestrian.rotation.y = pose.yaw
+		_pedestrian.scale = Vector3.ONE * pose.get("scale", 1.0)
 		_white_cane.visible = pose.cane
 		for i in _legs.size():
 			_legs[i].rotation.x = sin(time * 10.0 + i * PI) * 0.45 if pose.walking else 0.0

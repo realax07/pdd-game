@@ -8,6 +8,7 @@ import { drivingScenarios, variantOf } from '../game/catalog.mjs';
 import { sceneryTemplate, vehicleTemplate } from '../game/scene-layout.mjs';
 import { buildSidewalkPaths } from '../server/road-geometry.mjs';
 import { sidewalkHeight } from '../game/district.mjs';
+import { schoolBus } from '../game/crossing-driving.mjs';
 
 // Three's build-time exporter expects these browser APIs for canvas-backed sign textures.
 globalThis.document = { createElement() {
@@ -54,7 +55,7 @@ await writeFile(new URL('sidewalks.json', destination), JSON.stringify({ height:
 
 const models = new THREE.Scene();
 models.add(...makeActorTemplates(), makeObstacle());
-const samples = [{ model: 'bus', color: 0xb67955 }, { model: 'tram', color: 0xb85448 }];
+const samples = [{ model: 'bus', color: 0xb67955 }, { model: 'tram', color: 0xb85448 }, schoolBus];
 for (const { color, model } of samples) {
   const vehicle = makeTransit(model);
   vehicle.name = vehicleTemplate(model, color);

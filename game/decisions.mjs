@@ -1,3 +1,5 @@
+import { additionalDecisions } from './additional-decisions.mjs';
+
 function decision(id, category, rules, title, instruction, options, correct, explanation) {
   return { id, category, rules, title, instruction, options, correct, explanation, format: 'decision' };
 }
@@ -247,4 +249,10 @@ export const decisionScenarios = [
     'На вас распространяется глава 26. Водитель остановился на 15 минут в начале периода и хочет разделить обязательный 45-минутный перерыв на две части.',
     ['Вторая часть должна составить не менее 30 минут.', 'Вторая часть может составить 15 минут.', 'Две части перерыва запрещены.'], 0,
     'При разделении первая часть составляет не менее 15 минут, последняя — не менее 30 минут. Общая требуемая длительность сохраняется.'),
+  ...Object.entries(additionalDecisions).flatMap(([category, entries]) =>
+    entries.map(([rule, title, instruction, options, correct, explanation]) => {
+      const number = rule.replace(/^rule:/, '');
+      const id = 'pdd-' + number.replaceAll('.', '-').replace(/\((\d+)\)$/, '-part-$1');
+      return decision(id, category, [rule], title, instruction, options, correct, explanation);
+    })),
 ];
