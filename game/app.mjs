@@ -523,11 +523,12 @@ export async function mount(root, account, token) {
       const history = progress.history.map((row) => {
         const scenario = getScenario(row.scenarioId) ?? observations[row.scenarioId];
         if (!scenario) return '';
+        const practiceId = row.observation ? scenario.practice : row.scenarioId;
         const vehicle = row.format === 'decision' ? '' : vehicleById(row.vehicleId)?.label;
         const context = [row.format === 'decision' ? 'Разбор решения' : modeLabels[row.mode], vehicle, date.format(new Date(row.completedAt))].filter(Boolean).join(' · ');
         return `<article class="history-row"><details><summary><strong>${scenario.title}</strong><span class="state ${row.outcome}">${outcomes[row.outcome]}</span><small>${context}</small></summary>
           ${row.rules.length ? `<ul class="rule-results">${resultsMarkup(row.rules)}</ul>` : '<p>Попытка без оценки.</p>'}</details>
-          ${row.outcome === 'failed' && !row.observation ? `<button class="button button-dark" data-action="practice" data-scenario="${row.scenarioId}" data-seed="${row.seed}">Отработать</button>` : ''}</article>`;
+          ${row.outcome === 'failed' && practiceId ? `<button class="button button-dark" data-action="practice" data-scenario="${practiceId}" data-seed="${row.observation ? '' : row.seed}">Отработать</button>` : ''}</article>`;
       }).join('');
       find('history').insertAdjacentHTML('beforeend', history || (!offset ? '<p>Завершённые попытки появятся здесь.</p>' : ''));
       find('more-results').hidden = nextOffset === null;

@@ -18,5 +18,6 @@ https://creativecommons.org/publicdomain/zero/1.0/
 Selected source meshes: BirchTree_1, BirchTree_3, MapleTree_1, MapleTree_3,
 Building_Small_1, Building_Medium_2.001 and Building_Large_2.
 The mesh bounds were normalized, geometry and textures reduced for web export,
-leaf cards use alpha masking and additional green variants, and unused building interiors and pavement were removed.
+leaf cards use alpha masking and additional green variants, and the pavement was removed.
+Building glass was made opaque, interior walls and floors were retained, and new doors close the entrances.
 Source files: https://github.com/tilakpatell/tilakverse-assets/tree/85064399bbdacc0e8cc50807179490314bc4ff1c/quaternius

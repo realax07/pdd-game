@@ -38,6 +38,8 @@ export function createDrivingCoach(observe = () => {}) {
   let signalAge = 0;
   let warningTime = 0;
   let closeTime = 0;
+  let unlitTime = 0;
+  let unlitRecorded = false;
 
   return function coach(car, vehicles, dt, seconds = 0) {
     const moving = Math.abs(car.speed) > 0.05 && car.surface === 'road';
@@ -118,7 +120,17 @@ export function createDrivingCoach(observe = () => {}) {
       closeTime = close ? closeTime + dt : 0;
       if (closeTime > 0.8) next = gapPrompt;
     } else closeTime = 0;
-    if (!next && car.speed > 2.15 && !car.lowBeam) next = lightsPrompt;
+    if (car.lowBeam) {
+      unlitTime = 0;
+      unlitRecorded = false;
+    } else if (Math.abs(car.speed) > 1 / 3.6) {
+      unlitTime += dt;
+      if (unlitTime >= 0.6 && !unlitRecorded) {
+        unlitRecorded = true;
+        observe('drive-unlit', car);
+      }
+      next ??= lightsPrompt;
+    }
     if (next) {
       caution = next;
       warningTime = 2.7;

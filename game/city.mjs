@@ -6,7 +6,7 @@ import { footprint, footprintsOverlap } from './vehicle-collision.mjs';
 import { lessonJunctionSignals, sceneryTemplate, vehicleTemplate } from './scene-layout.mjs';
 import { defaultVehicle, vehicles } from './vehicles.mjs';
 import { controlledCrossingLine, schoolBus, unbarredRail, unbarredStop, zebraEdge } from './crossing-driving.mjs';
-import { junctionColor, junctionSignal, junctionTemplate } from './junction-control.mjs';
+import { junctionLamp, junctionSignal, junctionTemplate } from './junction-control.mjs';
 import { roadSites, siteApproaches } from './road-sites.mjs';
 
 const tyreRadius = new Map(vehicles.map(({ model, tyreRadius }) => [model, tyreRadius]));
@@ -53,8 +53,6 @@ async function startGodot(canvas) {
   }
   return bridge;
 }
-
-const signals = { ...junctionColor, 'flashing-yellow': 1 };
 
 export async function createWorld(canvas) {
   const bridge = await startGodot(canvas);
@@ -112,7 +110,7 @@ export async function createWorld(canvas) {
     const visibleFleet = circlePractice ? fleet.filter(isActive) : fleet;
     const obstacles = [player ?? hero, scripted, staticVehicle, train].filter(Boolean);
     const kind = episode?.shown ? episode.scenario.id : null;
-    const stoppage = ['signal', 'finishing-green', 'yellow-signal', 'red-yellow-signal'].includes(kind) && ['red', 'yellow', 'red-yellow'].includes(episodeSignal(episode))
+    const stoppage = ['signal', 'finishing-green', 'yellow-signal', 'green-flashing-signal', 'red-yellow-signal'].includes(kind) && ['red', 'yellow', 'red-yellow'].includes(episodeSignal(episode))
       || kind === 'traffic-officer' && officerPhase(episode.seconds) !== 'side'
       || kind === 'officer-raised' && raisedHandPhase(episode) === 'raised';
     let stopLine = stoppage ? -6.8 : kind === 'second-light' && episode.seconds < episode.variant.redSeconds ? 9.1 : null;
@@ -162,7 +160,7 @@ export async function createWorld(canvas) {
     const template = sceneryTemplate(scenario.id, variant);
     const signal = episodeSignal(episode);
     const state = {
-      signal: signal === 'flashing-yellow' && Math.floor(time * 2.35) % 2 ? -1 : signals[signal],
+      signal: junctionLamp(signal, seconds),
       exit: seconds < variant.redSeconds ? 0 : 2,
     };
     if (scenario.id === 'traffic-officer') state.officer = officerPhase(seconds);
@@ -283,13 +281,13 @@ export async function createWorld(canvas) {
       if (site?.kind === 'signalJunction') {
         const trainingSignal = practice && site.node === 'market' && street === 'boulevard' && lessonJunctionSignals.has(episode?.scenario.id);
         const signal = signalAt(site, axis, junctionTime);
-        return trainingSignal ? [] : [{ ...marker, state: { signal: signals[signal] ?? -1 } }];
+        return trainingSignal ? [] : [{ ...marker, state: { signal: junctionLamp(signal, junctionTime) } }];
       }
       if (marker.key !== episode?.site?.id || !episode.shown) {
         return [marker.template === 'Site_signalCrossing' ? { ...marker, state: { signal: 2 } } : marker];
       }
       const state = {};
-      if (episode.site.kind === 'signalCrossing') state.signal = signals[episodeSignal(episode)];
+      if (episode.site.kind === 'signalCrossing') state.signal = junctionLamp(episodeSignal(episode), episode.seconds);
       if (rail) state.rail = { ...rail, flash: Math.floor(time * 3.6) % 2, direction: episode.direction };
       return [{ ...marker, state }];
     });

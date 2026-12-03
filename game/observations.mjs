@@ -31,6 +31,10 @@ export const observations = Object.fromEntries([
     id: 'drive-junction-yield', title: 'Выезд перед автомобилем на главной дороге', outcome: 'failed',
     rules: ['13.9'], reason: 'Вы въехали на перекрёсток со второстепенной дороги, когда по главной приближался автомобиль.',
   },
+  {
+    id: 'drive-unlit', title: 'Движение днём без света', outcome: 'failed', practice: 'running-lights',
+    rules: ['19.5'], reason: 'Вы ехали с выключенным ближним светом. Днём автомобиль обозначают ближним светом или дневными ходовыми огнями.',
+  },
 ].map((definition) => [definition.id, definition]));
 
 export function observationRules(definition) {

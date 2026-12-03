@@ -13,6 +13,7 @@ const settings = {
 
 const incidentStreets = new Map(junctions.map(({ id }) =>
   [id, streets.filter(({ from, to }) => from === id || to === id)]));
+const flashingSeconds = 3;
 const yellowSeconds = 3;
 const clearanceSeconds = 5;
 
@@ -77,8 +78,15 @@ export function junctionTemplate(approach) {
   return `Site_signal_${approach.half.toFixed(2).replace('.', '_')}${approach.sign ? '_' + approach.sign : ''}`;
 }
 
-export const junctionColor = { red: 0, yellow: 1, green: 2, 'red-yellow': 3 };
+const junctionColor = { red: 0, yellow: 1, green: 2, 'red-yellow': 3 };
 export const junctionIsClosed = (signal) => signal === 'red' || signal === 'red-yellow';
+
+export function junctionLamp(signal, seconds) {
+  if (signal === 'flashing-green' || signal === 'flashing-yellow') {
+    return Math.floor(seconds * 2) % 2 ? -1 : junctionColor[signal.slice('flashing-'.length)];
+  }
+  return junctionColor[signal] ?? -1;
+}
 
 export function junctionSignal(site, axis, seconds) {
   const yellowEnd = site.greenSeconds + yellowSeconds;
@@ -86,7 +94,8 @@ export function junctionSignal(site, axis, seconds) {
   const cycle = slot * site.phases;
   const local = seconds + site.offset - axis * slot;
   const time = ((local % cycle) + cycle) % cycle;
-  if (time < site.greenSeconds) return 'green';
+  if (time < site.greenSeconds - flashingSeconds) return 'green';
+  if (time < site.greenSeconds) return 'flashing-green';
   if (time < yellowEnd) return 'yellow';
   if (time >= cycle - 2) return 'red-yellow';
   return 'red';

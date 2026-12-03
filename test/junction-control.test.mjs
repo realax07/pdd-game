@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { junctions, obstructionAt, streets, surfaceAt } from '../game/district.mjs';
 import { createEventPlanner } from '../game/free-events.mjs';
-import { approachOf, controlledJunctions, createJunctionObserver, junctionSignal, trafficControl } from '../game/junction-control.mjs';
+import { approachOf, controlledJunctions, createJunctionObserver, junctionLamp, junctionSignal, trafficControl } from '../game/junction-control.mjs';
 import { supportsFreeEvent } from '../game/road-sites.mjs';
 import { makeEpisode, project, startCar, tickEpisode, trainingOrigin } from '../game/simulation.mjs';
 
@@ -37,7 +37,7 @@ test('у каждого пересечения сети есть светофо�
 });
 
 test('фазы всех пересечений разводят конфликтующие направления, включая четыре въезда на круг', () => {
-  const available = new Set(['green', 'yellow']);
+  const available = new Set(['green', 'flashing-green', 'yellow']);
   const ring = controlledJunctions.find(({ roundabout }) => roundabout);
   assert.equal(ring.phases, 4);
   assert.equal(ring.approaches.length, 4);
@@ -51,11 +51,22 @@ test('фазы всех пересечений разводят конфликт
       assert.ok(opposing.length <= 2);
       if (opposing.length === 2) assert.ok(Math.cos(opposing[0].approach - opposing[1].approach) < -0.94);
       const phases = new Set(Array.from({ length: 75 }, (_, second) => junctionSignal(site, axis, second)));
-      assert.deepEqual(new Set(phases), new Set(['green', 'yellow', 'red', 'red-yellow']));
+      assert.deepEqual(phases, new Set(['green', 'flashing-green', 'yellow', 'red', 'red-yellow']));
     }
   }
   const phase = (time) => junctionSignal(square, 0, time - square.offset);
-  assert.deepEqual([15, 16, 19, 46, 48].map(phase), ['green', 'yellow', 'red', 'red-yellow', 'green']);
+  assert.deepEqual([12.9, 13, 15.9, 16, 19, 46, 48].map(phase), ['green', 'flashing-green', 'flashing-green', 'yellow', 'red', 'red-yellow', 'green']);
+});
+
+test('мигающий зелёный разрешает проезд даже в тёмную часть мигания', () => {
+  for (const [seconds, lamp] of [[8.25, 2], [8.75, -1]]) {
+    assert.equal(junctionSignal(square, approach.axis, seconds), 'flashing-green');
+    assert.equal(junctionLamp('flashing-green', seconds), lamp);
+    const observe = createJunctionObserver();
+    observe(carAt(approach, approach.line - 4), [], 0.1, seconds);
+    assert.equal(trafficControl(carAt(approach, approach.line - 4), [], 0.1, seconds), null);
+    assert.equal(observe(carAt(approach, approach.line - 1), [], 0.1, seconds + 0.1), null);
+  }
 });
 
 test('красный и красно-жёлтый дают одну ошибку при пересечении линии, положение за линией не пересчитывается', () => {

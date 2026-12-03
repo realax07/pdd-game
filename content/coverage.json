@@ -28,8 +28,8 @@
       "reference": 5
     },
     "rule-case": {
-      "linked": 3,
-      "review": 243,
+      "linked": 4,
+      "review": 242,
       "reference": 0
     },
     "sign": {
@@ -140,9 +140,9 @@
     {"id":"rule-case:5.2:5","path":"content/pdd/pravila/r5_Obyazannosti-passazhirov.md","line":18,"endLine":18,"status":"review","task":"PDD-016"},
     {"id":"rule-case:5.2:7","path":"content/pdd/pravila/r5_Obyazannosti-passazhirov.md","line":20,"endLine":20,"status":"review","task":"PDD-016"},
     {"id":"rule:6.1","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":6,"endLine":11,"status":"partial","scenarios":["pdd-6-1"],"formats":["decision"],"task":"PDD-010"},
-    {"id":"rule:6.2","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":12,"endLine":25,"status":"partial","scenarios":["signal","finishing-green","yellow-signal","red-yellow-signal","pedestrian-green","drive-red-signal","drive-yellow-signal"],"formats":["driving","observation"],"task":"PDD-010"},
+    {"id":"rule:6.2","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":12,"endLine":25,"status":"partial","scenarios":["signal","finishing-green","yellow-signal","green-flashing-signal","red-yellow-signal","pedestrian-green","drive-red-signal","drive-yellow-signal"],"formats":["driving","observation"],"task":"PDD-010"},
     {"id":"rule-case:6.2:3","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":14,"endLine":14,"status":"review","task":"PDD-010"},
-    {"id":"rule-case:6.2:5","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":16,"endLine":16,"status":"review","task":"PDD-010"},
+    {"id":"rule-case:6.2:5","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":16,"endLine":16,"status":"partial","scenarios":["green-flashing-signal"],"formats":["driving"],"task":"PDD-010"},
     {"id":"rule-case:6.2:7","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":18,"endLine":18,"status":"review","task":"PDD-010"},
     {"id":"rule-case:6.2:9","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":20,"endLine":20,"status":"review","task":"PDD-010"},
     {"id":"rule-case:6.2:11","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":22,"endLine":22,"status":"review","task":"PDD-010"},
@@ -172,7 +172,7 @@
     {"id":"rule-case:6.13:4","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":83,"endLine":83,"status":"review","task":"PDD-010"},
     {"id":"rule-case:6.13:6","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":85,"endLine":85,"status":"review","task":"PDD-010"},
     {"id":"rule-case:6.13:8","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":87,"endLine":87,"status":"review","task":"PDD-010"},
-    {"id":"rule:6.14","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":89,"endLine":93,"status":"partial","scenarios":["officer-raised","yellow-signal","late-yellow","drive-yellow-signal"],"formats":["driving","decision","observation"],"task":"PDD-010"},
+    {"id":"rule:6.14","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":89,"endLine":93,"status":"partial","scenarios":["officer-raised","yellow-signal","green-flashing-signal","late-yellow","drive-yellow-signal"],"formats":["driving","decision","observation"],"task":"PDD-010"},
     {"id":"rule-case:6.14:3","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":91,"endLine":91,"status":"review","task":"PDD-010"},
     {"id":"rule:6.15","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":94,"endLine":99,"status":"partial","scenarios":["traffic-officer","controller-over-signal"],"formats":["driving","decision"],"task":"PDD-010"},
     {"id":"rule-case:6.15:1","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":94,"endLine":94,"status":"review","task":"PDD-010"},
@@ -378,7 +378,7 @@
     {"id":"rule-case:19.4:3","path":"content/pdd/pravila/r19_Polzovanie-vneshnimi-svetovimi-priborami-i-zvukovimi-signalami.md","line":29,"endLine":29,"status":"review","task":"PDD-013"},
     {"id":"rule-case:19.4:6","path":"content/pdd/pravila/r19_Polzovanie-vneshnimi-svetovimi-priborami-i-zvukovimi-signalami.md","line":32,"endLine":32,"status":"review","task":"PDD-013"},
     {"id":"rule-case:19.4:8","path":"content/pdd/pravila/r19_Polzovanie-vneshnimi-svetovimi-priborami-i-zvukovimi-signalami.md","line":34,"endLine":34,"status":"review","task":"PDD-013"},
-    {"id":"rule:19.5","path":"content/pdd/pravila/r19_Polzovanie-vneshnimi-svetovimi-priborami-i-zvukovimi-signalami.md","line":37,"endLine":39,"status":"partial","scenarios":["running-lights"],"formats":["driving"],"task":"PDD-013"},
+    {"id":"rule:19.5","path":"content/pdd/pravila/r19_Polzovanie-vneshnimi-svetovimi-priborami-i-zvukovimi-signalami.md","line":37,"endLine":39,"status":"partial","scenarios":["running-lights","drive-unlit"],"formats":["driving","observation"],"task":"PDD-013"},
     {"id":"rule:19.6","path":"content/pdd/pravila/r19_Polzovanie-vneshnimi-svetovimi-priborami-i-zvukovimi-signalami.md","line":40,"endLine":42,"status":"partial","scenarios":["pdd-19-6"],"formats":["decision"],"task":"PDD-013"},
     {"id":"rule:19.7","path":"content/pdd/pravila/r19_Polzovanie-vneshnimi-svetovimi-priborami-i-zvukovimi-signalami.md","line":43,"endLine":44,"status":"partial","scenarios":["fog-rear"],"formats":["decision"],"task":"PDD-013"},
     {"id":"rule:19.8","path":"content/pdd/pravila/r19_Polzovanie-vneshnimi-svetovimi-priborami-i-zvukovimi-signalami.md","line":45,"endLine":47,"status":"reference","task":"PDD-013"},

@@ -75,6 +75,9 @@ for (const name of fileList('pravila').sort((a, b) => Number(a.match(/\d+/)[0]) 
         if (revision === SOURCE_REVISION && id === '6.2' && /^- Сочетание красного и желтого/u.test(text)) {
           mapped.set(`rule-case:${caseId}`, [{ id: 'red-yellow-signal', format: 'driving' }]);
         }
+        if (revision === SOURCE_REVISION && id === '6.2' && /^- ЗЕЛЕНЫЙ МИГАЮЩИЙ СИГНАЛ/u.test(text)) {
+          mapped.set(`rule-case:${caseId}`, [{ id: 'green-flashing-signal', format: 'driving' }]);
+        }
         if (revision === SOURCE_REVISION && id === '6.10' && /движение всех транспортных средств.*случаев.*6\.14/u.test(text)) {
           mapped.set(`rule-case:${caseId}`, [{ id: 'officer-raised', format: 'driving' }]);
         }

@@ -50,6 +50,29 @@ test('резкое торможение оценивается с учётом �
   assert.equal(danger.step(14, 5).outcome, 'passed');
 });
 
+test('отработка мигающего зелёного различает проезд до и после смены сигнала', () => {
+  const flashing = scenario('green-flashing-signal');
+  flashing.step(-25, 8, 0.1);
+  assert.equal(episodeSignal(flashing.episode), 'flashing-green');
+  flashing.step(-10, 8, 1.8);
+  assert.equal(flashing.step(12, 8, 2.8).outcome, 'passed');
+
+  const slow = scenario('green-flashing-signal');
+  slow.step(-16, 4, 2.95);
+  slow.step(-15.8, 4, 0.07);
+  assert.equal(episodeSignal(slow.episode), 'yellow');
+  slow.step(-10, 4, 1.5);
+  assert.deepEqual(slow.step(12, 4, 4).violations, ['yellow']);
+
+  const waiting = scenario('green-flashing-signal');
+  waiting.step(-18, 5, 1);
+  waiting.step(-12, 0, 5.5);
+  assert.equal(episodeSignal(waiting.episode), 'red');
+  waiting.step(-12, 0, 4.1);
+  waiting.step(-10, 3, 0.8);
+  assert.equal(waiting.step(12, 6, 4).outcome, 'passed');
+});
+
 test('за соседней остановившейся машиной оцениваются замедление и уступание пешеходу', () => {
   const unsafe = scenario('crossing-occlusion');
   unsafe.step(-18, 9);

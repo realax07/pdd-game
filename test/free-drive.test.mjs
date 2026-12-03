@@ -11,6 +11,27 @@ import { episodeActor, makeEpisode, project, railState, startCar, tickEpisode } 
 const zebra = roadSites.find(({ kind }) => kind === 'zebra');
 const rail = roadSites.find(({ kind }) => kind === 'gatedRail');
 
+test('дневная езда без света записывается один раз до включения фар', () => {
+  const records = [];
+  const coach = createDrivingCoach((id) => records.push(id));
+  const car = { ...startCar(), lowBeam: false };
+  coach(car, [], 1);
+  assert.deepEqual(records, []);
+  car.speed = 7;
+  for (let frame = 0; frame < 60; frame++) coach(car, [], 0.05);
+  car.speed = 0;
+  coach(car, [], 1);
+  car.speed = 4;
+  coach(car, [], 1);
+  assert.deepEqual(records, ['drive-unlit']);
+  car.lowBeam = true;
+  coach(car, [], 0.05);
+  car.lowBeam = false;
+  car.speed = -1;
+  for (let frame = 0; frame < 15; frame++) coach(car, [], 0.05);
+  assert.deepEqual(records, ['drive-unlit', 'drive-unlit']);
+});
+
 test('оборудование закреплено в координатах карты и совместимо с разметкой', () => {
   assert.ok(roadSites.length >= 35);
   assert.equal(new Set(roadSites.map(({ id }) => id)).size, roadSites.length);

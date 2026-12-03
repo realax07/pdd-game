@@ -165,7 +165,7 @@ export function makeEpisode({ id, scenarioId, origin, seed, site, direction, roa
 
 export function episodeSignal(episode) {
   if (episode.scenario.id === 'red-yellow-signal') return redYellowSignal(episode);
-  if (episode.scenario.id === 'yellow-signal') return yellowSignal(episode);
+  if (['yellow-signal', 'green-flashing-signal'].includes(episode.scenario.id)) return yellowSignal(episode);
   if (episode.scenario.id === 'pedestrian-green') return crossingSignal(episode);
   if (['left', 'blocked-junction', 'traffic-officer', 'officer-raised', 'tram-priority-drive', 'second-light'].includes(episode.scenario.id)) return 'green';
   if (episode.scenario.id === 'finishing-green') return episode.seconds < finishingGreenAt ? 'red' : 'green';
@@ -271,7 +271,7 @@ export function tickEpisode(episode, car, dt, traffic, activeSignal) {
   const previousTime = episode.seconds;
   if (episode.site?.boxed && scenario.id === 'blocked-junction') {
     if (traffic) episode.queueVisible = traffic.some(({ id }) => id === episode.id);
-    if (activeSignal === 'green' && along > -23) {
+    if ((activeSignal === 'green' || activeSignal === 'flashing-green') && along > -23) {
       episode.queueMovesAt ??= (episode.actorSeconds ?? previousTime) + 6.5 + (episode.seed % 4) * 0.6;
     }
   }

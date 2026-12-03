@@ -19,6 +19,16 @@ export const safetyDriving = [
     },
   },
   {
+    id: 'green-flashing-signal', title: 'Мигающий зелёный перед сменой сигнала', category: 'Светофоры', location: 'junction',
+    startDistance: 28, rules: ['6.2', '6.14'],
+    instruction: 'Следите за сменой сигнала. Мигающий зелёный ещё разрешает проезд. Если загорится жёлтый, оцените, успеваете ли остановиться обычным торможением.',
+    pass: 'Вы учли момент смены сигнала и возможность остановиться перед линией.',
+    failures: {
+      yellow: ['Когда загорелся жёлтый, места для остановки перед линией без экстренного торможения ещё хватало.', ['6.2', '6.14']],
+      red: ['Вы пересекли стоп-линию после включения красного.', ['6.2']],
+    },
+  },
+  {
     id: 'red-yellow-signal', title: 'Красный и жёлтый одновременно', category: 'Светофоры', location: 'junction',
     rules: ['6.2', '6.13', 'marking:1.12'],
     instruction: 'Остановитесь перед стоп-линией. Дождитесь зелёного, даже если на светофоре уже горят красный и жёлтый одновременно.',
@@ -61,6 +71,11 @@ export const barrierAt = 2.5;
 export const followingGap = (speed, leaderSpeed) => 2.4 + speed * 0.8 + Math.max(0, speed ** 2 - leaderSpeed ** 2) / (2 * normalDeceleration);
 
 export function yellowSignal(episode) {
+  if (episode.scenario.id === 'green-flashing-signal') {
+    if (!episode.shown) return 'green';
+    if (episode.seconds < 3) return 'flashing-green';
+    return episode.seconds < 6 ? 'yellow' : episode.seconds < 10.5 ? 'red' : 'green';
+  }
   if (episode.yellowAt === undefined) return 'green';
   const elapsed = episode.seconds - episode.yellowAt;
   return elapsed < 3 ? 'yellow' : elapsed < 7.5 ? 'red' : 'green';
@@ -94,15 +109,23 @@ export function evaluateSafety(episode, { along, side, front, kph, car, actor, f
       if (episode.committed && inLane && along >= 11) return finish();
       break;
     }
+    case 'green-flashing-signal':
     case 'yellow-signal': {
       const inLane = side > 0 && side < 7.3;
-      if (episode.yellowAt === undefined && inLane && along >= -20.5) {
+      const flashing = episode.scenario.id === 'green-flashing-signal';
+      if (!flashing && episode.yellowAt === undefined && inLane && along >= -20.5) {
         episode.yellowAt = episode.seconds;
         episode.canContinueOnYellow = normalStoppingDistance(car.speed, car.vehicle?.brake, roadGrip(car.surface ?? 'road', episode.variant.wet))
           > Math.max(0, -8.4 - front) + 0.15;
       }
+      const signal = yellowSignal(episode);
+      if (flashing && signal === 'yellow' && episode.canContinueOnYellow === undefined) {
+        const { speed, position } = episode.signalApproach ?? { speed: car.speed, position: front };
+        episode.canContinueOnYellow = normalStoppingDistance(speed, car.vehicle?.brake, roadGrip(car.surface ?? 'road', episode.variant.wet))
+          > Math.max(0, -8.4 - position) + 0.15;
+      }
+      if (flashing) episode.signalApproach = { speed: car.speed, position: front };
       if (!episode.committed && inLane && front >= -8.4 && forward) {
-        const signal = yellowSignal(episode);
         if (signal === 'red') fail('red');
         if (signal === 'yellow' && !episode.canContinueOnYellow) fail('yellow');
         episode.committed = true;
