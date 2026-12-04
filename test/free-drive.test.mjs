@@ -39,7 +39,8 @@ test('оборудование закреплено в координатах к
   for (const site of roadSites) {
     for (const { origin } of siteApproaches(site)) {
       if (!site.approaches) {
-        for (const side of [-8.35, 8.35]) assert.equal(surfaceAt(project(origin, side, 0)).type, 'sidewalk', site.id);
+        const curb = site.kind === 'tramStop' ? site.street.half + 1.05 : 8.35;
+        for (const side of [-curb, curb]) assert.equal(surfaceAt(project(origin, side, 0)).type, 'sidewalk', site.id);
       }
       if (site.kind.endsWith('Rail')) {
         for (let side = -62; side <= 62; side += 1.4) {

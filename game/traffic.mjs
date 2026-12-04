@@ -1,4 +1,5 @@
-import { alongPath, circleTrafficRoute, junctions, nearestOnPath, trafficRoutes, urbanTrafficRouteCount } from './district.mjs';
+import { alongPath, circleTrafficRoute, junctions, nearestOnPath, trafficRoutes, tramRoute, tramStops, urbanTrafficRouteCount } from './district.mjs';
+import { tram } from './crossing-driving.mjs';
 import { trafficControl } from './junction-control.mjs';
 import { episodeVehicle, measure, project } from './simulation.mjs';
 import { footprint, footprintsOverlap, movingFootprintsOverlap } from './vehicle-collision.mjs';
@@ -28,7 +29,19 @@ export function trafficPose(route, distance, direction, lane) {
   return { ...project({ ...at, yaw }, lane, 0), yaw };
 }
 
-export function createTraffic() {
+const tramDwell = 8;
+
+export function tramAvailable(actors, site) {
+  return actors.some(({ atStop, stopTime }) => atStop === site.id && stopTime < tramDwell - 2.5);
+}
+
+export function createTraffic(practiceStop) {
+  const trams = [practiceStop ?? tramStops[0], tramStops.at(-1)].map((stop, index) => {
+    const distance = stop.trackAt;
+    return { ...tram, ...trafficPose(tramRoute, distance, 1, tram.lane), id: `traffic-tram-${index}`,
+      route: tramRoute, direction: 1, distance, speed: 0, cruise: 8.6, brake: true,
+      nextStop: tramStops.indexOf(stop), atStop: stop.id, stopTime: 0 };
+  });
   const actors = [];
   const cityRoutes = Array.from({ length: 24 }, (_, index) => trafficRoutes[index % urbanTrafficRouteCount]);
   const expansionRoutes = trafficRoutes.slice(urbanTrafficRouteCount)
@@ -43,7 +56,7 @@ export function createTraffic() {
     let pose = trafficPose(route, distance, direction, lane);
     const entries = routeJunctions.get(route) ?? [];
     while (entries.some((entry) => Math.abs(junctionDistance({ route, direction, distance }, entry)) <= entry.clearance)
-      || actors.some((actor) => footprintsOverlap(footprint(pose, 0.45), footprint(actor)))) {
+      || [...actors, ...trams].some((actor) => footprintsOverlap(footprint(pose, 0.45), footprint(actor)))) {
       distance = wrap(distance + 7.3, route.length);
       pose = trafficPose(route, distance, direction, lane);
     }
@@ -52,7 +65,7 @@ export function createTraffic() {
       brake: false, ...pose,
     });
   }
-  return actors;
+  return [...actors, ...trams];
 }
 
 function follow(actor, others) {
@@ -103,19 +116,40 @@ function reserveIntersections(actors, targets, controls) {
   }
 }
 
-export function advanceTraffic(actors, obstacles, dt, seconds, signalAt) {
+function stopTram(actor, dt, heldStop) {
+  if (actor.nextStop === undefined) return null;
+  const stop = tramStops[actor.nextStop];
+  const delta = stop.trackAt - actor.distance;
+  const distance = Math.abs(delta) <= 0.01 ? 0 : wrap(delta, actor.route.length);
+  if (distance > 24) return null;
+  if (distance > 0.01) return { target: Math.sqrt(5.2 * distance), distance };
+  actor.atStop = stop.id;
+  actor.stopTime += dt;
+  if (actor.stopTime < tramDwell || heldStop === stop.id) return { target: 0, distance: 0 };
+  delete actor.atStop;
+  actor.stopTime = 0;
+  actor.nextStop = (actor.nextStop + 1) % tramStops.length;
+  return null;
+}
+
+export function advanceTraffic(actors, obstacles, dt, seconds, signalAt, heldStop) {
   if (dt <= 0) return;
   const others = [...actors, ...obstacles];
   const controls = seconds === undefined ? [] : actors.map((actor) => trafficControl(actor, others, dt, seconds, signalAt));
-  const targets = actors.map((actor, index) => Math.max(0, Math.min(follow(actor, others), controls[index]?.target ?? Infinity)));
+  const tramTargets = actors.map((actor) => stopTram(actor, dt, heldStop));
+  const targets = actors.map((actor, index) => Math.max(0, Math.min(follow(actor, others), controls[index]?.target ?? Infinity,
+    tramTargets[index]?.target ?? Infinity)));
   reserveIntersections(actors, targets, controls);
   const occupied = others.map((actor) => footprint(actor));
   for (let index = 0; index < actors.length; index++) {
     const actor = actors[index];
     const target = targets[index];
     const rate = target < actor.speed ? 8.2 : 2.1;
-    const speed = actor.speed + Math.sign(target - actor.speed) * Math.min(Math.abs(target - actor.speed), rate * dt);
-    const distance = wrap(actor.distance + speed * dt * actor.direction, actor.route.length);
+    const nextSpeed = actor.speed + Math.sign(target - actor.speed) * Math.min(Math.abs(target - actor.speed), rate * dt);
+    const toStop = tramTargets[index]?.distance ?? Infinity;
+    const travel = Math.min(nextSpeed * dt, toStop);
+    const distance = wrap(actor.distance + travel * actor.direction, actor.route.length);
+    const speed = travel === toStop ? 0 : nextSpeed;
     const weight = Math.max(0, (actor.merge?.weight ?? 0) - dt * 0.34);
     const next = routePose(actor, distance, weight);
     if (movingFootprintsOverlap(actor, next, occupied.filter((_, other) => other !== index))) {

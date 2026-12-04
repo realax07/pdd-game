@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { describeResult } from '../game/catalog.mjs';
-import { controlledCrossingLine, queueBlocksCrossing, unbarredStop, zebraEdge } from '../game/crossing-driving.mjs';
-import { episodeActor, episodeSignal, makeEpisode, project, tickEpisode, trainingOrigin } from '../game/simulation.mjs';
-import { scriptedTraffic } from '../game/traffic.mjs';
+import { controlledCrossingLine, queueBlocksCrossing, tram, tramBoarding, tramStopZone, unbarredStop, zebraEdge } from '../game/crossing-driving.mjs';
+import { tramRoute, tramStops, surfaceAt } from '../game/district.mjs';
+import { createEventPlanner } from '../game/free-events.mjs';
+import { siteApproaches, supportsFreeEvent } from '../game/road-sites.mjs';
+import { episodeActor, episodeSignal, makeEpisode, measure, project, startCar, tickEpisode, trainingOrigin } from '../game/simulation.mjs';
+import { advanceTraffic, createTraffic, scriptedTraffic, trafficPose, tramAvailable } from '../game/traffic.mjs';
 
 function exercise(scenarioId, seed = 0) {
   const origin = trainingOrigin(scenarioId);
@@ -14,6 +17,62 @@ function exercise(scenarioId, seed = 0) {
   move(-25);
   return { episode, move, wait };
 }
+
+test('табло требует ждать до выключения, даже если пассажир уже дошёл', () => {
+  const hurry = exercise('tram-boarding', 0);
+  hurry.wait(-16, 5.3);
+  assert.equal(tramBoarding(hurry.episode).doors, false);
+  assert.equal(tramBoarding(hurry.episode).display, true);
+  hurry.move(tramStopZone.start - 1.5, { side: 5.25, speed: 0.25 });
+  hurry.wait(-15, 2);
+  assert.deepEqual(hurry.move(15, { side: 5.25 }).violations, ['display']);
+  const safe = exercise('tram-boarding', 1);
+  safe.wait(-13, 8);
+  assert.equal(tramBoarding(safe.episode).display, false);
+  assert.equal(safe.move(15, { side: 5.25 }).outcome, 'passed');
+});
+
+test('без табло нужно уступить и при посадке, и при высадке', () => {
+  for (const seed of [2, 3]) {
+    const unsafe = exercise('tram-boarding', seed);
+    const { episode } = unsafe;
+    assert.equal(tramBoarding(episode).display, false);
+    const first = tramBoarding(episode, 1).passenger;
+    const later = tramBoarding(episode, 2.5).passenger;
+    assert.equal(later.side > first.side, Boolean(seed % 2));
+    unsafe.wait(-19, 2.5);
+    unsafe.move(tramStopZone.door - 1.2, { side: episodeActor(episode).side });
+    unsafe.wait(-15, 8);
+    assert.deepEqual(unsafe.move(15, { side: 5.25 }).violations, ['passenger']);
+  }
+});
+
+test('трамвайные остановки на пути и событие планируется только у стоящего трамвая', () => {
+  for (const site of tramStops) {
+    const [{ origin }] = siteApproaches(site);
+    const dock = trafficPose(tramRoute, site.trackAt, 1, tram.lane);
+    const location = measure(origin, dock);
+    assert.ok(Math.abs(location.along) < 0.08 && Math.abs(location.side - tram.lane) < 0.08);
+    assert.equal(surfaceAt(project(origin, site.street.half + 0.95, 4.5)).type, 'sidewalk');
+    assert.ok(supportsFreeEvent('tram-boarding', origin));
+    const car = startCar(origin, 41, 5.25);
+    assert.equal(createEventPlanner(() => 0)(car, 60, {}, []), null);
+    assert.equal(createEventPlanner(() => 0)(car, 60, {}, [], true, () => true)?.site, site);
+    assert.equal(createEventPlanner(() => 0.60)(car, 60, { 'tram-boarding': 'failed' }, [], true, () => true)?.id, 'tram-boarding');
+  }
+  const site = tramStops[0];
+  const tramCar = createTraffic(site).find(({ atStop }) => atStop === site.id);
+  assert.ok(tramAvailable([tramCar], site));
+  const origin = siteApproaches(site)[0].origin;
+  const late = makeEpisode({ id: 'late', scenarioId: 'tram-boarding', origin, seed: 0, site, free: true });
+  assert.equal(tickEpisode(late, startCar(origin, 8, 5.25), 0.05, [tramCar]).shown, false);
+  for (let frame = 0; frame < 440; frame++) advanceTraffic([tramCar], [], 0.025, undefined, undefined, site.id);
+  assert.ok(Math.abs(tramCar.distance - site.trackAt) < 1e-8);
+  assert.equal(tramCar.atStop, site.id);
+  for (let frame = 0; frame < 440; frame++) advanceTraffic([tramCar], [], 0.025);
+  assert.equal(tramCar.atStop, undefined);
+  assert.ok(tramCar.distance > site.trackAt + 25);
+});
 
 test('a green light does not take priority over pedestrians still crossing', () => {
   const red = exercise('pedestrian-green');

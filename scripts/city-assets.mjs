@@ -1,14 +1,15 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { alongPath, bankSegments, blocks, bridgeDecks, districtBounds, landmarks, makePath, parks, perimeter, riverBanks, riverDistance, riverOutline,
-  roadHeight, roundaboutOrigin, sidewalkHeight, sidewalkWidth, surfaceAt } from '../game/district.mjs';
+  roadHeight, roundaboutOrigin, sidewalkHeight, sidewalkWidth, surfaceAt, tramRoute, tramStops } from '../game/district.mjs';
 import { cityDressing } from './landscape-layout.mjs';
 import { project } from '../game/simulation.mjs';
 import { roundaboutLayout } from '../game/priority-driving.mjs';
-import { controlledCrossingLine } from '../game/crossing-driving.mjs';
+import { controlledCrossingLine, tram, tramStopZone } from '../game/crossing-driving.mjs';
 import { lessonJunctionSignals } from '../game/scene-layout.mjs';
 import { controlledJunctions, junctionTemplate } from '../game/junction-control.mjs';
-import { siteTypes } from '../game/road-sites.mjs';
+import { siteApproaches, siteTypes } from '../game/road-sites.mjs';
+import { trafficPose } from '../game/traffic.mjs';
 import { markingStrip, roadMarkings } from '../game/road-markings.mjs';
 import { buildRoadPolygons } from '../server/road-geometry.mjs';
 
@@ -153,8 +154,21 @@ function transitVehicle(type) {
     }
     if (side < 0) {
       for (const z of [-2.58, 3.63]) {
-        box(group, 0.044, 2.08, 1.13, x - 0.018, 1.52, z, 0x425257);
-        for (const offset of [-0.26, 0.26]) box(group, 0.052, 1.31, 0.41, x - 0.025, 1.68, z + offset, dark);
+        if (bus || z !== tramStopZone.door) {
+          box(group, 0.044, 2.08, 1.13, x - 0.018, 1.52, z, 0x425257);
+          for (const offset of [-0.26, 0.26]) box(group, 0.052, 1.31, 0.41, x - 0.025, 1.68, z + offset, dark);
+        } else {
+          box(group, 0.052, 2.16, 1.2, x - 0.061, 1.52, z, 0x233440);
+          box(group, 0.31, 0.083, 1.18, x - 0.10, 0.51, z, 0x99938c);
+          for (const [index, offset] of [-0.28, 0.28].entries()) {
+            const door = new THREE.Group();
+            door.name = `TramDoor${index}`;
+            door.position.z = z + offset;
+            box(door, 0.046, 2.08, 0.56, x - 0.113, 1.52, 0, 0x53646a);
+            box(door, 0.048, 1.26, 0.42, x - 0.125, 1.68, 0, dark);
+            group.add(door);
+          }
+        }
       }
     }
     const rear = box(group, 0.22, 0.22, 0.08, side * 0.86, 1.1, -end - 0.013, lamp(0xb81d21, 0xf21b20, 0.55));
@@ -177,6 +191,24 @@ function transitVehicle(type) {
   const display = new THREE.Mesh(plane, new THREE.MeshBasicMaterial({ map: destination }));
   display.scale.set(1.62, 0.23, 1);
   display.position.set(0, 2.87, end + 0.048);
+  if (!bus) {
+    const warning = canvasTexture(360, 48, (ctx, w, h) => {
+      ctx.fillStyle = '#211a12'; ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#ffcb68'; ctx.font = 'bold 37px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('ВНИМАНИЕ, ПАССАЖИР!', w / 2, h / 2, w - 14);
+    });
+    const indicator = new THREE.Group();
+    indicator.name = 'PassengerDisplay';
+    const sign = new THREE.Mesh(plane, new THREE.MeshBasicMaterial({ map: warning }));
+    sign.scale.set(2.24, 0.30, 1);
+    sign.position.set(0, 2.91, -end - 0.05);
+    sign.rotation.y = Math.PI;
+    const sideSign = sign.clone();
+    sideSign.position.set(-width / 2 - 0.045, 2.92, tramStopZone.door);
+    sideSign.rotation.y = -Math.PI / 2;
+    indicator.add(sign, sideSign);
+    group.add(indicator);
+  }
   if (school) {
     const sign = canvasTexture(96, 96, (ctx, w, h) => {
       ctx.fillStyle = '#b92d32'; ctx.fillRect(0, 0, w, h);
@@ -699,6 +731,7 @@ export function buildCity(scene) {
     }
   });
   roadway(city, random);
+  tramway(city);
   decorateRoundabout(city, roundaboutOrigin);
   const { props, lamps, importedBuildings } = cityDressing(random);
   props.push({ x: roundaboutOrigin.x - 1.5, z: roundaboutOrigin.z + 0.8, yaw: 0.24, y: 0.32,
@@ -813,7 +846,7 @@ function signMap(kind, limit) {
         ctx.fillRect(72, 112, 53, 16); ctx.fillRect(100, 91, 20, 25); ctx.fillRect(75, 102, 9, 14);
         for (const x of [82, 105, 119]) { ctx.beginPath(); ctx.arc(x, 132, 6, 0, Math.PI * 2); ctx.fill(); }
       }
-    } else if (kind === 'bus-stop') {
+    } else if (kind === 'bus-stop' || kind === 'tram-stop') {
       ctx.fillStyle = '#f8f6ee'; ctx.fillRect(21, 6, 150, 180);
       ctx.fillStyle = '#245993'; ctx.fillRect(26, 11, 140, 170);
       ctx.fillStyle = '#f8f6ee'; ctx.fillRect(44, 28, 104, 100);
@@ -823,6 +856,12 @@ function signMap(kind, limit) {
       }
       ctx.fillStyle = '#f8f6ee';
       for (const x of [60, 80, 101, 122]) ctx.fillRect(x, 61, 12, 16);
+      if (kind === 'tram-stop') {
+        ctx.strokeStyle = '#283537'; ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.moveTo(84, 55); ctx.lineTo(107, 39); ctx.lineTo(71, 37); ctx.stroke();
+        ctx.fillStyle = '#f8f6ee'; ctx.font = 'bold 22px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText('ТРАМВАЙ', 96, 155, 124);
+      }
     } else if (kind === 'right') {
       round(90, '#f8f7ee');
       round(84, '#1e5a99');
@@ -955,9 +994,9 @@ function roadSign(parent, origin, side, along, kind, limit, plate = null) {
     backing.closePath();
   } else if (kind === 'rail-gated' || kind === 'rail-open') {
     backing.moveTo(0, 0.438); backing.lineTo(0.468, -0.354); backing.lineTo(-0.468, -0.354); backing.closePath();
-  } else if (kind === 'crossing' || kind === 'bus-stop' || kind.startsWith('residential')) {
+  } else if (kind === 'crossing' || kind.endsWith('-stop') || kind.startsWith('residential')) {
     const h = kind.startsWith('residential') ? 0.382 : 0.467;
-    const w = kind === 'bus-stop' ? 0.4 : 0.467;
+    const w = kind.endsWith('-stop') ? 0.4 : 0.467;
     backing.moveTo(-w, -h);
     backing.lineTo(w, -h);
     backing.lineTo(w, h);
@@ -1105,6 +1144,38 @@ function busStop(parent, origin) {
   box(shelter, 1.38, 0.1, 3.32, 0, 2.21, 0, 0x4a6468);
   box(shelter, 0.35, 0.102, 2.34, -0.23, 0.48, 0, 0x9b7d55);
   parent.add(shelter);
+}
+
+function tramway(parent) {
+  const railMaterial = new THREE.MeshStandardMaterial({ color: 0xaaaeb0, roughness: 0.53, metalness: 0.39, side: THREE.DoubleSide });
+  const track = [];
+  const faces = [];
+  const samples = Math.ceil(tramRoute.length / 1.2);
+  for (const rail of [-0.76, 0.76]) {
+    for (let i = 0; i <= samples; i++) {
+      const pose = trafficPose(tramRoute, (i / samples) * tramRoute.length, 1, tram.lane);
+      const next = track.length / 3;
+      for (const side of [rail - 0.047, rail + 0.047]) {
+        const { x, z } = project(pose, side, 0);
+        track.push(x, roadHeight + 0.008, z);
+      }
+      if (i) faces.push(next - 2, next - 1, next + 1, next - 2, next + 1, next);
+    }
+  }
+  groundMesh(parent, track, faces, railMaterial);
+
+  for (const site of tramStops) {
+    const [{ origin }] = siteApproaches(site);
+    roadSign(parent, origin, site.street.half + 0.95, 4.5, 'tram-stop');
+    for (const edge of [tramStopZone.start, tramStopZone.end]) {
+      const nearRail = tram.lane + 0.76;
+      const curb = site.street.half - 0.04;
+      const segments = Math.ceil((curb - nearRail) / 0.57);
+      const point = (index) => project(origin, nearRail + (curb - nearRail) * index / segments,
+        edge + (index % 2 ? Math.sign(edge) * 0.26 : 0));
+      for (let i = 0; i < segments; i++) segment(parent, point(i), point(i + 1), 0.14, 0.004, roadHeight + 0.013, 0xebbd48);
+    }
+  }
 }
 
 function junctionBox(parent, origin) {

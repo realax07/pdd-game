@@ -24,6 +24,16 @@ export const crossingDriving = [
     fail: 'Пешеход с белой тростью имеет преимущество и вне обозначенного перехода.',
   },
   {
+    id: 'tram-boarding', title: 'Посадка и высадка у трамвая', category: 'Пешеходы', location: 'street',
+    rules: ['14.6', 'sign:5.17', 'marking:1.17.2'], startDistance: 34, startSide: 5.25,
+    instruction: 'Пропустите людей между трамваем и тротуаром. Следите за табло на вагоне.',
+    pass: 'Вы дали пассажиру пройти и въехали в зону остановки, когда проезд был разрешён.',
+    failures: {
+      display: ['При включённом табло «Внимание, пассажир!» нужно остановиться перед жёлтой разметкой и дождаться выключения табло.', ['14.6', 'marking:1.17.2']],
+      passenger: ['Уступите человеку, который идёт по проезжей части к дверям трамвая или от них.', ['14.6']],
+    },
+  },
+  {
     id: 'school-bus-crossing', title: 'Ребёнок выходит из-за школьного автобуса', category: 'Пешеходы',
     location: 'street', startDistance: 27, rules: ['14.7'],
     instruction: 'Впереди школьный автобус с аварийкой. Снизьте скорость и уступите ребёнку, выходящему из-за автобуса.',
@@ -66,6 +76,28 @@ export const zebraEdge = 1.7;
 export const controlledCrossingLine = -5.6;
 export const unbarredStop = -10.74;
 export const schoolBus = { side: 5.72, along: -7.1, crossingAt: 0.9, length: 11.8, width: 2.51, model: 'schoolbus', color: 0xe9b238 };
+export const tram = { lane: 1.83, length: 12.6, width: 2.62, model: 'tram', color: 0xb85448 };
+export const tramStopZone = { start: -9.5, end: 9.5, door: -2.58 };
+
+export function tramBoarding(episode, time = episode.boardingTime ?? 0) {
+  const { variant, origin } = episode;
+  const roadHalf = episode.site?.street.half ?? 7.3;
+  const curb = roadHalf + 1.05;
+  const door = tram.lane + tram.width / 2;
+  const motion = Math.max(0, time - 0.7);
+  const travel = (curb - door) / variant.walkingSpeed;
+  const done = motion >= travel;
+  const fraction = Math.min(1, motion / travel);
+  const alight = variant.tramAlight;
+  const side = alight ? door + (curb - door) * fraction : curb - (curb - door) * fraction;
+  const passenger = {
+    side, along: tramStopZone.door + (alight ? Math.min(15, Math.max(0, motion - travel) * 1.25) : 0),
+    yaw: alight && done ? origin.yaw : origin.yaw + (alight ? -Math.PI / 2 : Math.PI / 2),
+    kind: 'person', walking: motion > 0 && (!done || alight && motion - travel < 12), visible: alight || !done,
+  };
+  return { passenger, display: variant.tramDisplay && time < 0.7 + travel + 1.4,
+    inRoad: !done && side <= roadHalf + 0.15, doors: !done, done };
+}
 
 export function crossingSignal(episode) {
   if (episode.site && episode.seconds < 2.2) return 'yellow';
@@ -80,6 +112,7 @@ export function unbarredRail(episode) {
 export function crossingActor(episode, time) {
   const { id } = episode.scenario;
   const yaw = episode.origin.yaw;
+  if (id === 'tram-boarding') return episode.shown ? tramBoarding(episode).passenger : null;
   if (id === 'school-bus-crossing') {
     const walking = Math.max(0, time - (episode.schoolArrival ?? Infinity) - episode.variant.childDelay);
     const side = Math.max(-8.8, 8.5 - walking * episode.variant.walkingSpeed);
@@ -119,6 +152,18 @@ export function evaluateCrossing(episode, { along, side, front, kph, car, actor,
   const rear = along - (car.length ?? 4.4) / 2;
   const approachingPedestrian = (halfLength) => forward && front >= actor.along - halfLength && rear < actor.along + halfLength;
   switch (id) {
+    case 'tram-boarding': {
+      const { inRoad, display, done } = tramBoarding(episode);
+      const half = episode.site?.street.half ?? 7.3;
+      const width = (car.width ?? 1.9) / 2;
+      const inStopApproach = side > 0.15 && side < half && Math.cos(car.yaw - episode.origin.yaw) > 0.75;
+      const passedMark = front > tramStopZone.start + 0.04 && rear < tramStopZone.end;
+      if (inStopApproach && display && passedMark && (car.speed > 0.08 || car.bump === 'traffic')) fail('display');
+      if (inRoad && front >= actor.along - 1.1 && rear <= actor.along + 0.5
+        && Math.abs(actor.side - side) <= width + 0.64 && (Math.abs(car.speed) > 0.08 || car.bump === 'traffic')) fail('passenger');
+      if (inStopApproach && rear > tramStopZone.end) return finish(done || episode.violations.size ? 'passed' : 'aborted');
+      break;
+    }
     case 'pedestrian-green':
       if (inLane && !episode.committed && front >= controlledCrossingLine && forward) {
         episode.committed = true;

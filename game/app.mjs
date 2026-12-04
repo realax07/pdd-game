@@ -237,7 +237,7 @@ function drawCityMap(ctx, car, episode) {
   }
   for (const { kind, origin } of roadSites) {
     const x = mapX(origin.x), y = mapY(origin.z);
-    ctx.fillStyle = kind.endsWith('Junction') ? '#f6c577' : kind.endsWith('Rail') ? '#ff8e86' : kind === 'busStop' ? '#85c5ef' : kind === 'speedZone' ? '#d9afed' : '#f1f0df';
+    ctx.fillStyle = kind.endsWith('Junction') ? '#f6c577' : kind.endsWith('Rail') ? '#ff8e86' : kind.endsWith('Stop') ? '#85c5ef' : kind === 'speedZone' ? '#d9afed' : '#f1f0df';
     const size = kind.endsWith('Junction') ? 2 : 3;
     ctx.fillRect(x - size / 2, y - size / 2, size, size);
   }
@@ -584,7 +584,7 @@ export async function mount(root, account, token) {
         car = startCar(origin, selected.startDistance ?? 33, selected.startSide, scenarioId !== 'running-lights', choice);
         car.speed = episode.variant.startSpeed ?? 0;
         wet = Boolean(episode.variant.wet);
-        world.setPracticeScenario(scenarioId, episode.variant);
+        world.setPracticeScenario(scenarioId, episode.variant, episode.site);
       } else {
         episode = null;
         practice = null;
@@ -636,7 +636,7 @@ export async function mount(root, account, token) {
   async function nextEpisode() {
     if (drive?.mode !== 'free_drive') return;
     const available = !assigning && !episode && !aftermath && cooldown <= 0 && neutralDistance >= 20;
-    const planned = planEvent(car, driveDistance, latest, recent, available);
+    const planned = planEvent(car, driveDistance, latest, recent, available, world.tramReady);
     if (!planned) return;
     const { id, origin, site, direction, roadHalf } = planned;
     assigning = true;

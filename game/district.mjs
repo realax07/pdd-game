@@ -436,6 +436,15 @@ const originalTrafficLoops = [
 ];
 export const urbanTrafficRouteCount = originalTrafficLoops.length;
 export const trafficRoutes = [...originalTrafficLoops, ...newTrafficLoops, ...suburbanLoops].map(districtLoop);
+export const tramRoute = trafficRoutes.find(({ stations }) => stations.size === 4
+  && ['innerNorthBank', 'innerNorth', 'outerNorth', 'outerNorthBank'].every((node) => stations.has(node)));
+export const tramStops = [['garden-north', 48, 1], ['garden-north', 191, 1], ['belt-north', 148, -1]]
+  .map(([id, along, direction]) => {
+    const street = streetById.get(id);
+    const origin = alongPath(street, along);
+    return { id: `tramStop:${id}:${along}`, kind: 'tramStop', street, along, direction, origin,
+      trackAt: nearestOnPath(tramRoute, origin).along };
+  }).sort((a, b) => a.trackAt - b.trackAt);
 
 export const circleTrafficRoute = makePath(Array.from({ length: 121 }, (_, i) => {
   const angle = i * Math.PI / 60;

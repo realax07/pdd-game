@@ -28,13 +28,13 @@
       "reference": 5
     },
     "rule-case": {
-      "linked": 6,
-      "review": 241,
+      "linked": 8,
+      "review": 239,
       "reference": 0
     },
     "sign": {
-      "linked": 12,
-      "review": 309,
+      "linked": 13,
+      "review": 308,
       "reference": 0
     },
     "ticket": {
@@ -43,8 +43,8 @@
       "reference": 0
     },
     "marking": {
-      "linked": 10,
-      "review": 38,
+      "linked": 11,
+      "review": 37,
       "reference": 0
     }
   },
@@ -320,9 +320,9 @@
     {"id":"rule:14.4","path":"content/pdd/pravila/r14_Peshekhodnie-perekhodi-i-mesta-ostanovok-marshrutnikh-transportnikh-sredstv.md","line":17,"endLine":18,"status":"partial","scenarios":["crosswalk-queue"],"formats":["driving"],"task":"PDD-012"},
     {"id":"rule-case:14.4:1","path":"content/pdd/pravila/r14_Peshekhodnie-perekhodi-i-mesta-ostanovok-marshrutnikh-transportnikh-sredstv.md","line":17,"endLine":17,"status":"review","task":"PDD-012"},
     {"id":"rule:14.5","path":"content/pdd/pravila/r14_Peshekhodnie-perekhodi-i-mesta-ostanovok-marshrutnikh-transportnikh-sredstv.md","line":19,"endLine":20,"status":"partial","scenarios":["white-cane"],"formats":["driving"],"task":"PDD-012"},
-    {"id":"rule:14.6","path":"content/pdd/pravila/r14_Peshekhodnie-perekhodi-i-mesta-ostanovok-marshrutnikh-transportnikh-sredstv.md","line":21,"endLine":26,"status":"partial","scenarios":["tram-passengers"],"formats":["decision"],"task":"PDD-012"},
-    {"id":"rule-case:14.6:1","path":"content/pdd/pravila/r14_Peshekhodnie-perekhodi-i-mesta-ostanovok-marshrutnikh-transportnikh-sredstv.md","line":21,"endLine":21,"status":"review","task":"PDD-012"},
-    {"id":"rule-case:14.6:4","path":"content/pdd/pravila/r14_Peshekhodnie-perekhodi-i-mesta-ostanovok-marshrutnikh-transportnikh-sredstv.md","line":24,"endLine":24,"status":"review","task":"PDD-012"},
+    {"id":"rule:14.6","path":"content/pdd/pravila/r14_Peshekhodnie-perekhodi-i-mesta-ostanovok-marshrutnikh-transportnikh-sredstv.md","line":21,"endLine":26,"status":"partial","scenarios":["tram-boarding","tram-passengers"],"formats":["driving","decision"],"task":"PDD-012"},
+    {"id":"rule-case:14.6:1","path":"content/pdd/pravila/r14_Peshekhodnie-perekhodi-i-mesta-ostanovok-marshrutnikh-transportnikh-sredstv.md","line":21,"endLine":21,"status":"partial","scenarios":["tram-boarding"],"formats":["driving"],"task":"PDD-012"},
+    {"id":"rule-case:14.6:4","path":"content/pdd/pravila/r14_Peshekhodnie-perekhodi-i-mesta-ostanovok-marshrutnikh-transportnikh-sredstv.md","line":24,"endLine":24,"status":"partial","scenarios":["tram-boarding"],"formats":["driving"],"task":"PDD-012"},
     {"id":"rule:14.7","path":"content/pdd/pravila/r14_Peshekhodnie-perekhodi-i-mesta-ostanovok-marshrutnikh-transportnikh-sredstv.md","line":27,"endLine":29,"status":"partial","scenarios":["school-bus-crossing","pdd-14-7"],"formats":["driving","decision"],"task":"PDD-012"},
     {"id":"rule:15.1","path":"content/pdd/pravila/r15_Dvizhenie-cherez-zheleznodorozhnie-puti.md","line":6,"endLine":7,"status":"partial","scenarios":["pdd-15-1"],"formats":["decision"],"task":"PDD-013"},
     {"id":"rule:15.2","path":"content/pdd/pravila/r15_Dvizhenie-cherez-zheleznodorozhnie-puti.md","line":8,"endLine":9,"status":"partial","scenarios":["pdd-15-2"],"formats":["decision"],"task":"PDD-013"},
@@ -644,7 +644,7 @@
     {"id":"sign:5.15.7","path":"content/pdd/znaki/t5_Znaki-osobikh-predpisanii.md","line":94,"endLine":97,"status":"review","task":"PDD-017"},
     {"id":"sign:5.15.8","path":"content/pdd/znaki/t5_Znaki-osobikh-predpisanii.md","line":98,"endLine":101,"status":"review","task":"PDD-017"},
     {"id":"sign:5.16","path":"content/pdd/znaki/t5_Znaki-osobikh-predpisanii.md","line":102,"endLine":105,"status":"partial","scenarios":["bus-departure-drive"],"formats":["driving"],"task":"PDD-017"},
-    {"id":"sign:5.17","path":"content/pdd/znaki/t5_Znaki-osobikh-predpisanii.md","line":106,"endLine":109,"status":"review","task":"PDD-017"},
+    {"id":"sign:5.17","path":"content/pdd/znaki/t5_Znaki-osobikh-predpisanii.md","line":106,"endLine":109,"status":"partial","scenarios":["tram-boarding"],"formats":["driving"],"task":"PDD-017"},
     {"id":"sign:5.18","path":"content/pdd/znaki/t5_Znaki-osobikh-predpisanii.md","line":110,"endLine":113,"status":"review","task":"PDD-017"},
     {"id":"sign:5.19.1","path":"content/pdd/znaki/t5_Znaki-osobikh-predpisanii.md","line":114,"endLine":117,"status":"review","task":"PDD-017"},
     {"id":"sign:5.19.2","path":"content/pdd/znaki/t5_Znaki-osobikh-predpisanii.md","line":118,"endLine":121,"status":"review","task":"PDD-017"},
@@ -2439,7 +2439,7 @@
     {"id":"marking:1.16.2","url":"https://www.consultant.ru/document/cons_doc_LAW_2709/8b4d779e30a40c4f48df8edd7c7d2e1a12e91d77/","status":"review","task":"PDD-017"},
     {"id":"marking:1.16.3","url":"https://www.consultant.ru/document/cons_doc_LAW_2709/8b4d779e30a40c4f48df8edd7c7d2e1a12e91d77/","status":"review","task":"PDD-017"},
     {"id":"marking:1.17.1","url":"https://www.consultant.ru/document/cons_doc_LAW_2709/8b4d779e30a40c4f48df8edd7c7d2e1a12e91d77/","status":"partial","scenarios":["bus-departure-drive"],"formats":["driving"],"task":"PDD-017"},
-    {"id":"marking:1.17.2","url":"https://www.consultant.ru/document/cons_doc_LAW_2709/8b4d779e30a40c4f48df8edd7c7d2e1a12e91d77/","status":"review","task":"PDD-017"},
+    {"id":"marking:1.17.2","url":"https://www.consultant.ru/document/cons_doc_LAW_2709/8b4d779e30a40c4f48df8edd7c7d2e1a12e91d77/","status":"partial","scenarios":["tram-boarding"],"formats":["driving"],"task":"PDD-017"},
     {"id":"marking:1.18","url":"https://www.consultant.ru/document/cons_doc_LAW_2709/8b4d779e30a40c4f48df8edd7c7d2e1a12e91d77/","status":"review","task":"PDD-017"},
     {"id":"marking:1.19","url":"https://www.consultant.ru/document/cons_doc_LAW_2709/8b4d779e30a40c4f48df8edd7c7d2e1a12e91d77/","status":"review","task":"PDD-017"},
     {"id":"marking:1.20","url":"https://www.consultant.ru/document/cons_doc_LAW_2709/8b4d779e30a40c4f48df8edd7c7d2e1a12e91d77/","status":"review","task":"PDD-017"},

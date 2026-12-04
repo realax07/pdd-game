@@ -139,7 +139,7 @@ func _part_cache(node: Node3D) -> Dictionary:
 		var part: Node = pending.pop_back()
 		var label := String(part.name)
 		pending.append_array(part.get_children())
-		for group in ["Brake", "LeftSignal", "RightSignal", "Headlight", "MainSignal", "ExitSignal", "RailSignal", "RailGate", "FrontWheel", "Wheel", "Officer", "Arm", "Train"]:
+		for group in ["Brake", "LeftSignal", "RightSignal", "Headlight", "MainSignal", "ExitSignal", "RailSignal", "RailGate", "FrontWheel", "Wheel", "Officer", "Arm", "Train", "PassengerDisplay", "TramDoor"]:
 			if label.begins_with(group):
 				if not parts.has(group):
 					parts[group] = []
@@ -150,6 +150,8 @@ func _part_cache(node: Node3D) -> Dictionary:
 							light.emission = light.albedo_color
 						(part as MeshInstance3D).set_surface_override_material(0, light)
 						parts[group].append([label, light])
+				elif group == "TramDoor":
+					parts[group].append([label, part, part.position.z])
 				else:
 					parts[group].append([label, part])
 				break
@@ -207,6 +209,13 @@ func _vehicle_pose(record: Dictionary, row: Array) -> void:
 		wheel.rotation = Vector3(row[12], angle, 0.0)
 	for entry in parts.get("Wheel", []):
 		entry[1].rotation.x = row[12]
+	for entry in parts.get("PassengerDisplay", []):
+		entry[1].visible = row.size() > 15 and row[15]
+	var doors: Array = parts.get("TramDoor", [])
+	for i in doors.size():
+		var entry: Array = doors[i]
+		var shift := (i * 2 - 1) * 0.46 if row.size() > 16 and row[16] else 0.0
+		entry[1].position.z = move_toward(entry[1].position.z, entry[2] + shift, 0.035)
 
 func _lamps(entries: Array, brightness: float) -> void:
 	for entry in entries:

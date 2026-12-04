@@ -14,7 +14,7 @@ export function createEventPlanner(random = Math.random) {
   const visited = new Map();
   let nextDistance = 105;
 
-  return function plan(car, distance, attempts, recent, available = true) {
+  return function plan(car, distance, attempts, recent, available = true, tramReady = () => false) {
     for (const [id, { x, z }] of visited) {
       if ((car.x - x) ** 2 + (car.z - z) ** 2 > 85 ** 2) visited.delete(id);
     }
@@ -34,6 +34,7 @@ export function createEventPlanner(random = Math.random) {
     });
     for (const { site, origin, direction, events } of nearby) {
       if (visited.has(site.id)) continue;
+      if (site.kind === 'tramStop' && (!tramReady(site) || measure(origin, car).side < 3.8)) continue;
       visited.set(site.id, site.origin);
       if (!available) continue;
       const lane = measure(origin, car).side;

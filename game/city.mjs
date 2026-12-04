@@ -1,16 +1,17 @@
 import { alongPath, circleTrafficRoute, streets, surfaceAt } from './district.mjs';
 import { episodeActor, episodeSignal, episodeVehicle, measure, project, railState, signalLights } from './simulation.mjs';
-import { advanceTraffic, createTraffic, mergeIntoTraffic, scriptedTraffic } from './traffic.mjs';
+import { advanceTraffic, createTraffic, mergeIntoTraffic, scriptedTraffic, tramAvailable } from './traffic.mjs';
 import { officerPhase, raisedHandPhase } from './priority-driving.mjs';
 import { footprint, footprintsOverlap } from './vehicle-collision.mjs';
 import { lessonJunctionSignals, sceneryTemplate, vehicleTemplate } from './scene-layout.mjs';
 import { defaultVehicle, vehicles } from './vehicles.mjs';
-import { controlledCrossingLine, schoolBus, unbarredRail, unbarredStop, zebraEdge } from './crossing-driving.mjs';
+import { controlledCrossingLine, schoolBus, tramBoarding, tramStopZone, unbarredRail, unbarredStop, zebraEdge } from './crossing-driving.mjs';
 import { junctionLamp, junctionSignal, junctionTemplate } from './junction-control.mjs';
 import { roadSites, siteApproaches } from './road-sites.mjs';
 
 const tyreRadius = new Map(vehicles.map(({ model, tyreRadius }) => [model, tyreRadius]));
 const permanentMarkers = roadSites.flatMap((site) => {
+  if (site.kind === 'tramStop') return [];
   if (site.approaches) {
     const equipment = site.approaches.map((approach) => ({ ...approach.lineOrigin, key: approach.id,
       template: junctionTemplate(approach), state: {}, site, axis: approach.axis, street: approach.street.id }));
@@ -56,7 +57,7 @@ async function startGodot(canvas) {
 
 export async function createWorld(canvas, citySignal = junctionSignal) {
   const bridge = await startGodot(canvas);
-  const fleet = createTraffic();
+  let fleet = createTraffic();
   const cityFleetSize = fleet.length;
   const markers = new Map();
   const wheels = new Map();
@@ -69,6 +70,8 @@ export async function createWorld(canvas, citySignal = junctionSignal) {
   let wet = false;
   let staticVehicle = null;
   let train = null;
+  let transitPractice = false;
+  let passengerObstacle = null;
   let scripted = null;
   let mergedEpisode = null;
   let previousEpisode;
@@ -94,7 +97,7 @@ export async function createWorld(canvas, citySignal = junctionSignal) {
     return citySignal(site, axis, seconds);
   }
 
-  function updateTraffic(episode, player, dt, junctionTime) {
+  function updateTraffic(episode, player, dt, junctionTime, boarding) {
     const release = () => {
       fleet.push(mergeIntoTraffic(scripted));
       mergedEpisode = scripted.id;
@@ -108,7 +111,7 @@ export async function createWorld(canvas, citySignal = junctionSignal) {
       if (active.readyToMerge) release();
     }
     const visibleFleet = circlePractice ? fleet.filter(isActive) : fleet;
-    const obstacles = [player ?? hero, scripted, staticVehicle, train].filter(Boolean);
+    const obstacles = [player ?? hero, scripted, staticVehicle, train, passengerObstacle].filter(Boolean);
     const kind = episode?.shown ? episode.scenario.id : null;
     const stoppage = ['signal', 'finishing-green', 'yellow-signal', 'green-flashing-signal', 'red-yellow-signal'].includes(kind) && ['red', 'yellow', 'red-yellow'].includes(episodeSignal(episode))
       || kind === 'traffic-officer' && officerPhase(episode.seconds) !== 'side'
@@ -132,7 +135,9 @@ export async function createWorld(canvas, citySignal = junctionSignal) {
       addStop(-1, controlledCrossingLine + 1.5);
     }
     if (episode?.site && kind === 'pedestrian' && pedestrian.side > -7.6) addStop(-1, -zebraEdge + 1.5);
-    advanceTraffic(visibleFleet, obstacles, dt, junctionTime, signalAt);
+    if (boarding && (boarding.display || boarding.inRoad)) addStop(1, tramStopZone.start + 2.8);
+    const holdTram = episode?.site?.kind === 'tramStop' && (!boarding || boarding.doors || boarding.display);
+    advanceTraffic(visibleFleet, obstacles, dt, junctionTime, signalAt, holdTram ? episode.site.id : undefined);
     if (player && fleet.length > cityFleetSize + 7) {
       const outOfView = fleet.findIndex((actor) => {
         if (actor.id.startsWith('traffic-')) return false;
@@ -173,12 +178,19 @@ export async function createWorld(canvas, citySignal = junctionSignal) {
     markers.set(key, { key, template, x: origin.x, z: origin.z, yaw: origin.yaw, state });
   }
 
-  function setPracticeScenario(id, variant) {
+  function setPracticeScenario(id, variant, site) {
     practice = Boolean(id);
     circlePractice = id === 'roundabout-drive';
     wet = Boolean(variant?.wet);
     staticVehicle = null;
     train = null;
+    passengerObstacle = null;
+    if (id === 'tram-boarding' || transitPractice) {
+      fleet = createTraffic(site?.kind === 'tramStop' ? site : undefined);
+      scripted = null;
+      wheels.clear();
+    }
+    transitPractice = id === 'tram-boarding';
     markers.clear();
     previousEpisode = null;
   }
@@ -190,12 +202,15 @@ export async function createWorld(canvas, citySignal = junctionSignal) {
     wheels.set(id, spin);
     return [id, template, pose.x, (pose.y ?? surfaceAt(pose).y) + 0.02, pose.z, pose.yaw,
       pose.pitch ?? 0, pose.wheelAngle ?? (pose.steer ?? 0) * 0.45, Number(Boolean(pose.brake)), Number(lamp.left), Number(lamp.right),
-      Number(pose.lowBeam !== false), spin, pose.paint, pose.roll ?? 0];
+      Number(pose.lowBeam !== false), spin, pose.paint, pose.roll ?? 0, Boolean(pose.passengerDisplay), Boolean(pose.passengerDoors)];
   }
 
   function draw(player, episode, view, time, braking = false, dt = 0, driving = false, throttle = false, junctionTime = time) {
     prepareScenery(episode, time);
     const actor = episode && episodeActor(episode);
+    const boarding = episode?.shown && episode.scenario.id === 'tram-boarding' ? tramBoarding(episode) : null;
+    passengerObstacle = boarding?.inRoad ? { ...project(episode.origin, actor.side, actor.along), id: 'tram-passenger',
+      yaw: actor.yaw, length: 0.43, width: 0.43, speed: 0 } : null;
     if (!practice && player && staticVehicle && staticVehicle.id !== episode?.id
         && (staticVehicle.x - player.x) ** 2 + (staticVehicle.z - player.z) ** 2 > 76 ** 2) {
       wheels.delete(staticVehicle.id);
@@ -221,11 +236,15 @@ export async function createWorld(canvas, citySignal = junctionSignal) {
       const next = { ...episodeVehicle(episode, actor), model, color: 0xb85448, brake: episode.actorBraking };
       if (staticVehicle || spawnIsClear(next, player)) staticVehicle = next;
     }
-    updateTraffic(episode, player, dt, junctionTime);
+    updateTraffic(episode, player, dt, junctionTime, boarding);
     const pose = player ?? hero;
     const vehicles = [...fleet.filter(isActive), ...[scripted, staticVehicle].filter(Boolean)]
       .filter(({ x, z }) => (x - pose.x) ** 2 + (z - pose.z) ** 2 < 445 ** 2)
-      .map((actor) => vehicleRow(actor, time, dt, actor.kind === 'barrier' ? 'RoadBarrier' : vehicleTemplate(actor.model, actor.color)));
+      .map((actor) => {
+        const hasPassenger = boarding && actor.atStop === episode.site.id;
+        const pose = hasPassenger ? { ...actor, passengerDisplay: boarding.display, passengerDoors: boarding.doors } : actor;
+        return vehicleRow(pose, time, dt, actor.kind === 'barrier' ? 'RoadBarrier' : vehicleTemplate(actor.model, actor.color));
+      });
     const menu = !player;
     const car = vehicleRow({ ...pose, paint: pose.paint ?? paint, brake: braking }, time, dt, pose.vehicle?.model ?? vehicle.model, 'player');
     const interior = !menu && view !== 'chase';
@@ -252,7 +271,7 @@ export async function createWorld(canvas, citySignal = junctionSignal) {
       targetY = 0.98;
     }
     let pedestrian = null;
-    if (actor?.kind === 'person' && (practice || episode.shown)) {
+    if (actor?.kind === 'person' && actor.visible !== false && (practice || episode.shown)) {
       const point = project(episode.origin, actor.side, actor.along);
       pedestrian = { ...point, y: surfaceAt(point).y, yaw: actor.yaw, cane: Boolean(actor.cane), scale: actor.scale ?? 1,
         walking: actor.walking ?? (episode.seconds > 0.1 && actor.side > -8.79) };
@@ -302,11 +321,12 @@ export async function createWorld(canvas, citySignal = junctionSignal) {
 
   return {
     draw, setPracticeScenario,
+    tramReady: (site) => tramAvailable(fleet, site),
     setVehicle(next, color) { vehicle = next; paint = color; },
     motion(state) {
       bridge.motion(JSON.stringify(state));
       return JSON.parse(bridge.motionResult);
     },
-    vehicles: () => [...fleet.filter(isActive), ...[scripted, staticVehicle, train].filter(Boolean)],
+    vehicles: () => [...fleet.filter(isActive), ...[scripted, staticVehicle, train, passengerObstacle].filter(Boolean)],
   };
 }

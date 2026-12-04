@@ -1,10 +1,10 @@
 import { getScenario, variantOf } from './catalog.mjs';
-import { alongPath, junctions, streets, obstructionAt, roundaboutOrigin, start, surfaceAt, trainingStreet } from './district.mjs';
+import { alongPath, junctions, streets, obstructionAt, roundaboutOrigin, start, surfaceAt, trainingStreet, tramStops } from './district.mjs';
 import { evaluateAdvanced } from './advanced-driving.mjs';
 import { busActor, circleActor, finishingGreenAt, progressPriority } from './priority-driving.mjs';
-import { footprint, movingFootprintsOverlap } from './vehicle-collision.mjs';
+import { footprint, footprintsOverlap, movingFootprintsOverlap } from './vehicle-collision.mjs';
 import { barrierAt, evaluateSafety, redYellowSignal, yellowSignal } from './safety-rules.mjs';
-import { controlledCrossingLine, crossingActor, crossingSignal, evaluateCrossing } from './crossing-driving.mjs';
+import { controlledCrossingLine, crossingActor, crossingSignal, evaluateCrossing, tramBoarding, tramStopZone } from './crossing-driving.mjs';
 import { defaultVehicle } from './vehicles.mjs';
 import { controlledJunctions, updateJunctionApproach } from './junction-control.mjs';
 import { emergencyDeceleration, emergencyPressureRate, handbrakeDeceleration, handbrakePressureRate,
@@ -148,6 +148,7 @@ export function advanceCar(car, input, dt, nearby = [], move = referenceMotion) 
 export function trainingOrigin(id) {
   if (id === 'roundabout-drive') return roundaboutOrigin;
   if (id === 'flashing-stop') return flashingStopPractice().approach.origin;
+  if (id === 'tram-boarding') return tramStops[0].origin;
   if (['rail-crossing', 'unbarred-rail', 'rail-queue'].includes(id)) {
     const freight = streets.find(({ id }) => id === 'freight-avenue');
     return alongPath(freight, 47);
@@ -167,6 +168,7 @@ export function makeEpisode({ id, scenarioId, origin, seed, site, direction, roa
     site = practice.site;
     direction = practice.approach.direction;
   }
+  if (!site && scenarioId === 'tram-boarding') site = tramStops[0];
   const arm = site?.approaches?.[direction];
   return {
     id, scenario: getScenario(scenarioId), origin, seed, site, direction, roadHalf, free,
@@ -307,6 +309,8 @@ export function tickEpisode(episode, car, dt, traffic, activeSignal) {
   }
   const startOfExercise = scenario.id === 'emergency-stop' ? -45 : episode.free ? -40 : -26;
   if (!episode.shown && (!episode.free || Math.cos(origin.yaw - car.yaw) > 0.9) && along >= startOfExercise && along < 0 && side > 0 && side < 7.5) {
+    if (scenario.id === 'tram-boarding' && (along + (car.length ?? 4.4) / 2 >= tramStopZone.start
+      || traffic && !traffic.some((actor) => actor.atStop === episode.site.id))) return episodeResult(episode, 'aborted');
     episode.shown = true;
     episode.startedInLane = side;
   }
@@ -328,6 +332,15 @@ export function tickEpisode(episode, car, dt, traffic, activeSignal) {
       > Math.max(0, controlledCrossingLine - along - (car.length ?? 4.4) / 2) + 0.15;
   }
   episode.seconds += dt;
+  if (scenario.id === 'tram-boarding') {
+    const time = (episode.boardingTime ?? 0) + dt;
+    const { passenger, inRoad } = tramBoarding(episode, time);
+    const next = { ...project(origin, passenger.side, passenger.along), yaw: passenger.yaw, length: 0.43, width: 0.43 };
+    if (inRoad && footprintsOverlap(footprint(next, 0.06), footprint(car))) {
+      episode.boardingTime ??= 0;
+      if (Math.abs(car.speed) > 0.08 && car.surface !== 'sidewalk') episode.violations.add('passenger');
+    } else episode.boardingTime = time;
+  }
   let vehicleBlocked;
   if (actorBefore) {
     const obstacles = [car, ...traffic.filter((other) => other.id !== actorBefore.id)]
@@ -430,6 +443,9 @@ export function tickEpisode(episode, car, dt, traffic, activeSignal) {
 export function objective(episode) {
   if (episode.free && episode.junctionExercise && !episode.shown) {
     return 'Следите за текущим сигналом и знаками приоритета на перекрёстке.';
+  }
+  if (episode.scenario.id === 'tram-boarding' && episode.variant.tramDisplay) {
+    return 'Остановитесь перед первой жёлтой линией, пока горит табло. Дождитесь, пока пассажир освободит дорогу и табло погаснет.';
   }
   if (episode.scenario.id === 'lane' && episode.variant.paint === 'solid') {
     return 'Проедьте прямо в своей полосе. Соседняя полоса отделена сплошной линией.';

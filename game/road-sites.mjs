@@ -1,4 +1,4 @@
-import { alongPath, obstructionAt, riverDistance, streets, surfaceAt } from './district.mjs';
+import { alongPath, obstructionAt, riverDistance, streets, surfaceAt, tramStops } from './district.mjs';
 import { controlledJunctions } from './junction-control.mjs';
 import { project } from './simulation.mjs';
 
@@ -8,6 +8,7 @@ export const siteTypes = {
   gatedRail: { events: ['rail-crossing', 'rail-queue'], twoWay: true, gap: 2 },
   openRail: { events: ['unbarred-rail', 'rail-queue'], twoWay: true, gap: 2 },
   busStop: { events: ['bus-departure-drive'] },
+  tramStop: { events: ['tram-boarding'] },
   speedZone: { events: [] },
   signalJunction: { events: ['blocked-junction', 'flashing-junction', 'flashing-stop'] },
 };
@@ -52,7 +53,7 @@ for (const street of streets) {
   index++;
 }
 
-export const roadSites = [...sites, ...controlledJunctions];
+export const roadSites = [...sites, ...tramStops, ...controlledJunctions];
 
 export function siteApproaches(site) {
   if (site.approaches) return site.approaches;
@@ -91,6 +92,10 @@ export function siteClearance(site) {
       ...project(origin, 8.02, distance), yaw: origin.yaw, width: 1.6, depth: 2,
     }))),
   ];
+  if (site.kind === 'tramStop') {
+    const [{ origin }] = siteApproaches(site);
+    return [{ ...project(origin, site.street.half + 0.95, 4.5), yaw: origin.yaw, width: 1.4, depth: 2 }];
+  }
   return siteApproaches(site).flatMap(({ origin }) => {
     const along = site.kind === 'busStop' ? [4.5] : site.kind === 'speedZone' ? [-18, 18] : [-2.35, -5.6];
     return along.map((distance) => ({ ...project(origin, site.kind === 'busStop' ? 8.71 : 7.85, distance),
