@@ -219,7 +219,7 @@ function indexRoadEdge(edge, lowX, highX, lowZ, highZ) {
     }
   }
 }
-for (const street of streets) {
+function indexStreet(street) {
   const { spans, half } = street;
   for (const span of spans) {
     const { from, to } = span;
@@ -228,6 +228,7 @@ for (const street of streets) {
       Math.min(from.z, to.z) - reach, Math.max(from.z, to.z) + reach);
   }
 }
+streets.forEach(indexStreet);
 for (const junction of junctions) {
   const reach = junction.radius + vergeSearch;
   indexRoadEdge({ junction }, junction.x - reach, junction.x + reach, junction.z - reach, junction.z + reach);
@@ -259,6 +260,24 @@ export function withinDistrict({ x, z }) {
 
 export function plotIsClear(plot, roadMargin = 3.1) {
   return parcelSamples(plot).every((p) => withinDistrict(p) && roadDistance(p) > roadMargin && riverDistance(p) > 2.4);
+}
+
+export const residentialZones = [['garden-west-south', 57, 1], ['altufevskoe', 262, 1], ['leninsky', 229, -1]]
+  .map(([id, along, side]) => {
+    const street = streetById.get(id);
+    const mouth = alongPath(street, along);
+    const yaw = mouth.yaw + side * Math.PI / 2;
+    const origin = { ...mouth, yaw };
+    const turnaround = { x: mouth.x - Math.sin(yaw) * 58, z: mouth.z - Math.cos(yaw) * 58, radius: 7.6 };
+    const access = { id: `courtyard-access:${id}`, residential: true, half: 3.7, ...makePath([turnaround, mouth]) };
+    return { id: `residentialExit:${id}`, kind: 'residentialExit', street, along, origin, access, turnaround,
+      signLine: -street.half - 4.65, roadLine: -street.half, walkLine: -street.half - 1.22 };
+  });
+for (const { access, turnaround } of residentialZones) {
+  indexStreet(access);
+  const { x, z, radius } = turnaround;
+  const reach = radius + vergeSearch;
+  indexRoadEdge({ junction: turnaround }, x - reach, x + reach, z - reach, z + reach);
 }
 
 export function bankSegments() {
@@ -361,7 +380,12 @@ function buildDistrictBlocks() {
   let seed = 64189;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
   const result = [];
-  for (const block of centralBlocks) {
+  const homes = residentialZones.flatMap(({ origin }) => [[-13, -25], [13, -31], [-14, -47], [15, -52]].map(([side, along], index) => ({
+    x: origin.x - side * Math.cos(origin.yaw) + along * Math.sin(origin.yaw),
+    z: origin.z + side * Math.sin(origin.yaw) + along * Math.cos(origin.yaw),
+    width: 10.5, depth: 9.5, height: index % 2 ? 6.2 : 5.3, type: 'house', yaw: origin.yaw + Math.PI / 2,
+  })));
+  for (const block of [...centralBlocks, ...homes]) {
     if (!plotIsClear(block, 2.7) || parcels.intersects(block, 0.5)) continue;
     parcels.add(block, 0.65);
     recordBuilding(block);

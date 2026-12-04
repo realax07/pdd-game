@@ -4,6 +4,7 @@ import { followingGap } from './safety-rules.mjs';
 import { roadSites, siteApproaches } from './road-sites.mjs';
 import { createJunctionObserver } from './junction-control.mjs';
 import { createBusLaneObserver } from './bus-lanes.mjs';
+import { createResidentialObserver } from './residential-driving.mjs';
 import { measure } from './simulation.mjs';
 
 const centerMarkings = Map.groupBy(roadMarkings.filter(({ type, offset }) => type === 'center' && offset >= 0), ({ street }) => street);
@@ -31,10 +32,16 @@ const busLanePrompts = {
   traffic: { id: 'drive-bus-lane-yield', code: 'bus-lane-yield', text: 'При перестроении уступите автобусу в выделенной полосе.', rules: 'ПДД 8.4' },
   'turn-lane': { id: 'drive-bus-lane-turn', code: 'bus-lane-turn', text: 'Перед правым поворотом перестройтесь через прерывистую.', rules: 'ПДД 18.2' },
 };
+const residentialPrompts = {
+  speed: { id: 'drive-residential-speed', code: 'residential-speed', text: 'В жилой зоне действует ограничение 20 км/ч.', rules: 'ПДД 10.2' },
+  vehicle: { id: 'drive-residential-exit', code: 'residential-exit', text: 'При выезде из жилой зоны уступите транспорту на улице.', rules: 'ПДД 17.3' },
+  pedestrian: { id: 'drive-residential-walker', code: 'residential-walker', text: 'На выезде уступите пешеходу.', rules: 'ПДД 17.3' },
+};
 
 export function createDrivingCoach(observe = () => {}, signalAt) {
   const observeJunction = createJunctionObserver(signalAt);
   const observeBusLane = createBusLaneObserver();
+  const observeResidential = createResidentialObserver();
   let previous;
   let previousPaint;
   let armed = false;
@@ -49,7 +56,7 @@ export function createDrivingCoach(observe = () => {}, signalAt) {
   let unlitTime = 0;
   let unlitRecorded = false;
 
-  return function coach(car, vehicles, dt, seconds = 0, gradedApproach) {
+  return function coach(car, vehicles, dt, seconds = 0, { gradedApproach, gradedZone } = {}) {
     const moving = Math.abs(car.speed) > 0.05 && car.surface === 'road';
     const current = moving ? streetAt(car, previous) : null;
     const painted = current && centerMarkings.get(current.street)?.find(({ from, to }) => current.along > from && current.along < to);
@@ -116,6 +123,10 @@ export function createDrivingCoach(observe = () => {}, signalAt) {
     if (junctionError) emit(junctionError, junctionPrompts[junctionError]);
     for (const error of observeBusLane(car, vehicles, dt)) {
       const prompt = busLanePrompts[error];
+      emit(prompt.id, prompt);
+    }
+    for (const error of observeResidential(car, vehicles, gradedZone)) {
+      const prompt = residentialPrompts[error];
       emit(prompt.id, prompt);
     }
 

@@ -48,6 +48,18 @@ export const observations = Object.fromEntries([
     rules: ['18.2'], reason: 'Автомобиль повернул направо из общей полосы. Перед поворотом нужно перестроиться через прерывистую линию.',
   },
   {
+    id: 'drive-residential-speed', title: 'Превышение скорости в жилой зоне', outcome: 'failed', practice: 'residential-exit',
+    rules: ['10.2', 'sign:5.21'], reason: 'Автомобиль ехал быстрее 20 км/ч на участке внутри жилой зоны.',
+  },
+  {
+    id: 'drive-residential-exit', title: 'Помеха транспорту при выезде из жилой зоны', outcome: 'failed', practice: 'residential-exit',
+    rules: ['17.3'], reason: 'Автомобиль выехал на траекторию транспорта, которому нужно было уступить.',
+  },
+  {
+    id: 'drive-residential-walker', title: 'Помеха пешеходу при выезде из жилой зоны', outcome: 'failed', practice: 'residential-exit',
+    rules: ['17.3'], reason: 'Автомобиль пересёк путь пешехода, проходившего у выезда из жилой зоны.',
+  },
+  {
     id: 'drive-unlit', title: 'Движение днём без света', outcome: 'failed', practice: 'running-lights',
     rules: ['19.5'], reason: 'Вы ехали с выключенным ближним светом. Днём автомобиль обозначают ближним светом или дневными ходовыми огнями.',
   },

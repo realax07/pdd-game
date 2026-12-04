@@ -1,4 +1,4 @@
-import { alongPath, obstructionAt, riverDistance, streets, surfaceAt, tramStops } from './district.mjs';
+import { alongPath, obstructionAt, residentialZones, riverDistance, streets, surfaceAt, tramStops } from './district.mjs';
 import { controlledJunctions } from './junction-control.mjs';
 import { project } from './simulation.mjs';
 
@@ -9,6 +9,7 @@ export const siteTypes = {
   openRail: { events: ['unbarred-rail', 'rail-queue'], twoWay: true, gap: 2 },
   busStop: { events: ['bus-departure-drive'] },
   tramStop: { events: ['tram-boarding'] },
+  residentialExit: { events: ['residential-exit'], gap: 4.3 },
   speedZone: { events: [] },
   signalJunction: { events: ['blocked-junction', 'flashing-junction', 'flashing-stop'] },
 };
@@ -53,14 +54,14 @@ for (const street of streets) {
   index++;
 }
 
-export const roadSites = [...sites, ...tramStops, ...controlledJunctions];
+export const roadSites = [...sites, ...tramStops, ...residentialZones, ...controlledJunctions];
 
 export function siteApproaches(site) {
   if (site.approaches) return site.approaches;
   const direction = site.direction ?? 1;
   const directions = siteTypes[site.kind].twoWay ? [1, -1] : [direction];
   return directions.map((heading) => ({
-    direction: heading,
+    direction: heading, ...(site.access ? { half: site.access.half } : {}),
     origin: { ...site.origin, yaw: site.origin.yaw + (heading < 0 ? Math.PI : 0) },
   }));
 }
@@ -83,6 +84,10 @@ export function supportsFreeEvent(id, position) {
 }
 
 export function siteClearance(site) {
+  if (site.kind === 'residentialExit') {
+    return [-1, 1].map((side) => ({ ...project(site.origin, side * (site.access.half + 0.8), site.signLine),
+      yaw: site.origin.yaw, width: 1.45, depth: 1.4 }));
+  }
   if (site.approaches) return site.approaches.map(({ origin, half, line }) => ({
     ...project(origin, half + 0.7, line - 0.75), yaw: origin.yaw, width: 1.55, depth: 3.2,
   }));

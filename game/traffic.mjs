@@ -183,7 +183,7 @@ export function scriptedTraffic(episode) {
   const speed = episode.actorBraking ? 0 : actor.speed
     ?? ((episode.actorSeconds ?? episode.seconds) > 0.45 ? episode.variant.otherSpeed * (episode.scenario.id === 'lane' ? 1.25 : 1) : 0);
   const id = episode.scenario.id;
-  const readyToMerge = id !== 'following-gap' && (actor.side < -28 || (id === 'arrow-right' && actor.side > 28)
+  const readyToMerge = id === 'residential-exit' ? actor.side > 29 : id !== 'following-gap' && (actor.side < -28 || (id === 'arrow-right' && actor.side > 28)
     || (actor.along < -29 && id === 'left') || actor.along > 30);
   return {
     id: actor.id, x: actor.x, z: actor.z, yaw: actor.yaw,

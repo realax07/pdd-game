@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { alongPath, bankSegments, blocks, bridgeDecks, districtBounds, landmarks, makePath, parks, perimeter, riverBanks, riverDistance, riverOutline,
+import { alongPath, bankSegments, blocks, bridgeDecks, districtBounds, landmarks, makePath, parks, perimeter, residentialZones, riverBanks, riverDistance, riverOutline,
   roadHeight, roundaboutOrigin, sidewalkHeight, sidewalkWidth, surfaceAt, tramRoute, tramStops } from '../game/district.mjs';
 import { cityDressing } from './landscape-layout.mjs';
 import { project } from '../game/simulation.mjs';
@@ -734,6 +734,10 @@ export function buildCity(scene) {
   roadway(city, random);
   busLaneEquipment(city);
   tramway(city);
+  for (const { origin, access, signLine } of residentialZones) {
+    roadSign(city, origin, access.half + 0.8, signLine, 'residential-end');
+    roadSign(city, { ...origin, yaw: origin.yaw + Math.PI }, access.half + 0.8, -signLine, 'residential');
+  }
   decorateRoundabout(city, roundaboutOrigin);
   const { props, lamps, importedBuildings } = cityDressing(random);
   props.push({ x: roundaboutOrigin.x - 1.5, z: roundaboutOrigin.z + 0.8, yaw: 0.24, y: 0.32,

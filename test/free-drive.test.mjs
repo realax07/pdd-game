@@ -2,16 +2,60 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { getScenario } from '../game/catalog.mjs';
 import { busLaneStation, busLanes, createBusLaneObserver } from '../game/bus-lanes.mjs';
-import { obstructionAt, surfaceAt } from '../game/district.mjs';
+import { obstructionAt, residentialZones, surfaceAt } from '../game/district.mjs';
 import { createDrivingCoach } from '../game/driving-coach.mjs';
 import { createEventPlanner } from '../game/free-events.mjs';
 import { roadMarkings } from '../game/road-markings.mjs';
-import { freeEvents, roadSites, siteApproaches, siteTypes } from '../game/road-sites.mjs';
+import { freeEvents, roadSites, siteApproaches, siteTypes, supportsFreeEvent } from '../game/road-sites.mjs';
 import { episodeActor, makeEpisode, project, railState, startCar, tickEpisode } from '../game/simulation.mjs';
 import { createTraffic } from '../game/traffic.mjs';
 import { footprint, footprintsOverlap } from '../game/vehicle-collision.mjs';
+import { createResidentialObserver, insideResidentialZone } from '../game/residential-driving.mjs';
 
 const roadCar = (origin, side, along, speed = 5) => ({ ...startCar(origin), ...project(origin, side, along), speed });
+
+test('три жилые зоны имеют проезжаемые въезды и постоянные знаки на границе ограничения', () => {
+  assert.equal(residentialZones.length, 3);
+  for (const zone of residentialZones) {
+    const { origin, access, signLine } = zone;
+    for (const side of [-1, 1]) {
+      const sign = project(origin, side * (access.half + 0.8), signLine);
+      assert.equal(surfaceAt(sign).type, 'sidewalk');
+      assert.equal(obstructionAt(sign, 0.6), null);
+      for (const along of [-61, -45, -19, -10, -5, 0]) {
+        assert.equal(surfaceAt(project(origin, side * 1.75, along)).type, 'road');
+      }
+    }
+    assert.ok(insideResidentialZone(zone, project(origin, 1.8, signLine - 0.05)));
+    assert.ok(!insideResidentialZone(zone, project(origin, 1.8, signLine + 0.05)));
+    assert.ok(supportsFreeEvent('residential-exit', origin));
+    const car = roadCar(origin, 1.8, -42);
+    assert.equal(createEventPlanner(() => 0)(car, 48, {}, [])?.site, zone);
+    assert.equal(createEventPlanner(() => 0.6)(car, 48, {}, []), null);
+    assert.equal(createEventPlanner(() => 0.6)(car, 48, { 'residential-exit': 'failed' }, [])?.site, zone);
+  }
+});
+
+test('в свободной езде превышение скорости и непредоставление приоритета фиксируются один раз за проезд', () => {
+  for (const zone of residentialZones) {
+    const { origin, roadLine, signLine } = zone;
+    const records = [];
+    const coach = createDrivingCoach((id) => records.push(id));
+    const other = { ...roadCar(origin, -9, roadLine + 1.9, 6), yaw: origin.yaw - Math.PI / 2 };
+    coach(roadCar(origin, 1.8, signLine + 0.1, 10), [other], 0.1);
+    assert.deepEqual(records, []);
+    coach(roadCar(origin, 1.8, -34, 8), [other], 0.1);
+    coach(roadCar(origin, 1.8, -31, 7), [other], 0.1);
+    coach(roadCar(origin, 1.8, roadLine - 4, 4), [other], 0.1);
+    coach(roadCar(origin, 1.8, roadLine - 1.5, 4), [other], 0.1);
+    coach(roadCar(origin, 1.8, roadLine, 4), [other], 0.1);
+    assert.deepEqual(records, ['drive-residential-speed', 'drive-residential-exit']);
+    const observe = createResidentialObserver();
+    observe(roadCar(origin, 1.8, -27), []);
+    observe(roadCar(origin, 1.8, roadLine - 4), []);
+    assert.deepEqual(observe(roadCar(origin, 1.8, roadLine - 1.5), [{ ...other, ...project(origin, 15, roadLine + 1.9) }]), []);
+  }
+});
 
 test('выделенная полоса занимает только одну сторону улицы и имеет прерывистый участок у поворота', () => {
   assert.equal(busLanes.length, 3);
@@ -99,7 +143,7 @@ test('оборудование закреплено в координатах к
   for (const id of freeEvents) assert.ok(getScenario(id));
   for (const site of roadSites) {
     for (const { origin } of siteApproaches(site)) {
-      if (!site.approaches) {
+      if (!site.approaches && site.kind !== 'residentialExit') {
         const curb = site.kind === 'tramStop' ? site.street.half + 1.05 : 8.35;
         for (const side of [-curb, curb]) assert.equal(surfaceAt(project(origin, side, 0)).type, 'sidewalk', site.id);
       }

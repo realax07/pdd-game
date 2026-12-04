@@ -47,7 +47,7 @@ export function createEventPlanner(random = Math.random) {
 
     if (!available || distance < nextDistance || car.speed < 3 || surfaceAt(car).type !== 'road') return null;
     const match = streetAt(car);
-    if (!match || match.side < 0.5 || match.side > 3.35) return null;
+    if (!match || match.street.residential || match.side < 0.5 || match.side > 3.35) return null;
     const future = match.along + match.direction * lookAhead;
     const span = match.street.spans.find(({ start, span }) =>
       Math.min(match.along, future + match.direction * 15) >= start + 5

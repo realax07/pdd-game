@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { describeResult } from '../game/catalog.mjs';
 import { controlledCrossingLine, queueBlocksCrossing, tram, tramBoarding, tramStopZone, unbarredStop, zebraEdge } from '../game/crossing-driving.mjs';
-import { tramRoute, tramStops, surfaceAt } from '../game/district.mjs';
+import { residentialZones, tramRoute, tramStops, surfaceAt } from '../game/district.mjs';
 import { createEventPlanner } from '../game/free-events.mjs';
 import { siteApproaches, supportsFreeEvent } from '../game/road-sites.mjs';
 import { episodeActor, episodeSignal, makeEpisode, measure, project, startCar, tickEpisode, trainingOrigin } from '../game/simulation.mjs';
@@ -72,6 +72,30 @@ test('трамвайные остановки на пути и событие п
   for (let frame = 0; frame < 440; frame++) advanceTraffic([tramCar], [], 0.025);
   assert.equal(tramCar.atStop, undefined);
   assert.ok(tramCar.distance > site.trackAt + 25);
+});
+
+test('выезд из жилой зоны различает уступание, превышение скорости и помеху на тротуаре', () => {
+  const zone = residentialZones[0];
+  const { origin, roadLine, walkLine } = zone;
+  const make = (seed) => makeEpisode({ id: 'exit-test', scenarioId: 'residential-exit', origin, seed });
+  const pose = (side, along, speed = 4, yaw = origin.yaw) => ({ ...startCar(origin), ...project(origin, side, along), speed, yaw });
+  const moving = { ...pose(-8, roadLine + 1.9, 6, origin.yaw - Math.PI / 2), id: 'exit-test' };
+  const clear = { ...moving, ...project(origin, 14, roadLine + 1.9) };
+  const turn = pose(12, roadLine + 2.2, 4, origin.yaw - Math.PI / 2);
+  for (const [speed, traffic, errors] of [[5, [clear], []], [8, [moving], ['speed', 'vehicle']]]) {
+    const episode = make(0);
+    tickEpisode(episode, pose(1.8, -31, speed), 0.1, traffic);
+    assert.equal(scriptedTraffic(episode).readyToMerge, false);
+    tickEpisode(episode, pose(1.8, roadLine - 5), 0.2, traffic);
+    tickEpisode(episode, pose(1.8, roadLine - 1.2), 0.2, traffic);
+    assert.deepEqual(tickEpisode(episode, turn, 0.2, [clear]).violations, errors);
+  }
+  const pedestrian = { ...pose(1.8, walkLine, 0, origin.yaw + Math.PI / 2), kind: 'pedestrian' };
+  const crossing = make(1);
+  tickEpisode(crossing, pose(1.8, -31), 0.1, [pedestrian]);
+  tickEpisode(crossing, pose(1.8, walkLine - 2.6), 0.1, [pedestrian]);
+  assert.deepEqual(tickEpisode(crossing, turn, 0.2, []).violations, ['pedestrian']);
+  assert.equal(episodeActor(crossing).kind, 'person');
 });
 
 test('a green light does not take priority over pedestrians still crossing', () => {
