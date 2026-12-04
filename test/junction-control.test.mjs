@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { junctions, obstructionAt, streets, surfaceAt } from '../game/district.mjs';
+import { alongPath, junctions, obstructionAt, streets, surfaceAt } from '../game/district.mjs';
 import { createEventPlanner } from '../game/free-events.mjs';
-import { approachOf, controlledJunctions, createJunctionObserver, junctionLamp, junctionSignal, trafficControl } from '../game/junction-control.mjs';
+import { approachOf, controlledJunctions, createJunctionObserver, createJunctionSignals, junctionLamp, junctionSignal, trafficControl } from '../game/junction-control.mjs';
 import { supportsFreeEvent } from '../game/road-sites.mjs';
-import { makeEpisode, project, startCar, tickEpisode, trainingOrigin } from '../game/simulation.mjs';
+import { episodeActor, makeEpisode, project, startCar, tickEpisode, trainingOrigin } from '../game/simulation.mjs';
 
 const square = controlledJunctions.find(({ node }) => node === 'square');
 const approach = square.approaches.find(({ street }) => street.id === 'station');
 const stopSite = controlledJunctions.find(({ node }) => node === 'north');
 const secondary = stopSite.approaches.find(({ sign }) => sign === 'stop');
 const major = stopSite.approaches.find(({ sign }) => sign === 'main');
+const signedJunctions = controlledJunctions.filter(({ approaches }) => approaches.some(({ flashingExercise }) => flashingExercise));
 
 function carAt(arm, along, speed = 5, side = 1.8) {
   return { ...startCar(arm.origin), ...project(arm.origin, side, along), speed };
@@ -115,6 +116,116 @@ test('фоновый водитель останавливается по сиг
   assert.ok(trafficControl(car, [], 0.1, 19)?.target < 1);
   assert.equal(trafficControl(carAt(approach, approach.line - 1), [], 0.1, 19), null);
   assert.equal(trafficControl(carAt(approach, approach.line - 2.8), [], 0.1, 1), null);
+});
+
+test('перекрёсток переходит на мигание после общего красного и восстанавливает цикл с общей паузой', () => {
+  for (const site of signedJunctions) {
+    const phases = [...new Set(site.approaches.map(({ axis }) => axis))];
+    for (let begin = 0; begin < 80; begin += 0.25) {
+      const { signalAt, startFlashing, restore, reset } = createJunctionSignals();
+      startFlashing(site, begin);
+      let end = begin;
+      while (signalAt(site, 0, end) !== 'flashing-yellow' && end < begin + 25) {
+        for (const axis of phases) assert.equal(signalAt(site, axis, end), junctionSignal(site, axis, end));
+        end += 0.25;
+      }
+      for (const axis of phases) {
+        assert.equal(signalAt(site, axis, end), 'flashing-yellow');
+        assert.equal(junctionSignal(site, axis, end - 0.3), 'red');
+      }
+      assert.equal(signalAt(square, 0, end), junctionSignal(square, 0, end));
+      restore(site, end);
+      assert.deepEqual(phases.map((axis) => signalAt(site, axis, end + 2.9)), phases.map(() => 'red'));
+      assert.equal(signalAt(site, 0, end + 3), 'red-yellow');
+      assert.equal(signalAt(site, 0, end + 5), 'green');
+      for (const axis of phases.filter((axis) => axis > 0)) assert.equal(signalAt(site, axis, end + 5), 'red');
+      reset();
+      assert.equal(signalAt(site, 0, end + 5), junctionSignal(site, 0, end + 5));
+    }
+  }
+  const signals = createJunctionSignals();
+  signals.startFlashing(stopSite, 0);
+  signals.restore(stopSite, 0);
+  assert.equal(signals.signalAt(stopSite, 0, 27), junctionSignal(stopSite, 0, 27));
+});
+
+test('мигающий жёлтый разыгрывается со второстепенных улиц всех трёх оснащённых перекрёстков', () => {
+  assert.equal(signedJunctions.length, 3);
+  for (const site of signedJunctions) {
+    for (const arm of site.approaches) {
+      const inbound = arm.street.to === site.node;
+      const point = alongPath(arm.street, inbound ? arm.street.length - 39 : 39);
+      const origin = { ...point, yaw: point.yaw + (inbound ? 0 : Math.PI) };
+      const player = carAt({ origin }, 0);
+      const id = arm.flashingExercise;
+      const planned = createEventPlanner(() => 0)(player, 50, {}, []);
+      if (!id) {
+        assert.equal(supportsFreeEvent('flashing-junction', arm.origin), false);
+        assert.equal(supportsFreeEvent('flashing-stop', arm.origin), false);
+        assert.notEqual(planned?.site, site);
+        continue;
+      }
+      assert.equal(planned?.site, site, arm.street.id);
+      assert.equal(planned?.id, id);
+      assert.equal(supportsFreeEvent(id, arm.origin), true);
+      assert.equal(createEventPlanner(() => 0.6)(player, 50, {}, []), null);
+      assert.equal(createEventPlanner(() => 0.6)(player, 50, { [id]: 'failed' }, [])?.id, id);
+    }
+  }
+});
+
+test('на мигающем жёлтом STOP обязателен, фоновый поток уступает главной', () => {
+  const flash = () => 'flashing-yellow';
+  assert.equal(junctionLamp(flash(), 0.1), 1);
+  assert.equal(junctionLamp(flash(), 0.6), -1);
+  const approach = carAt(secondary, secondary.line - 3.1, 0);
+  assert.equal(trafficControl(approach, [], 0.15, 5, flash)?.target, 0);
+  assert.equal(trafficControl(approach, [], 0.25, 5.25, flash), null);
+  assert.ok(trafficControl(approach, [carAt(major, -14, 8)], 0.1, 5.4, flash)?.waiting);
+  assert.equal(trafficControl(carAt(major, major.line - 3.2), [approach], 0.1, 5.4, flash), null);
+  const observer = createJunctionObserver(flash);
+  observer(carAt(secondary, secondary.line - 4), [], 0.1, 0.6);
+  assert.equal(observer(carAt(secondary, secondary.line - 2), [], 0.1, 0.7), 'drive-stop-sign');
+  const graded = createJunctionObserver(flash);
+  graded(carAt(secondary, secondary.line - 4), [], 0.1, 0.6, secondary);
+  assert.equal(graded(carAt(secondary, secondary.line - 2), [], 0.1, 0.7, secondary), undefined);
+});
+
+test('на постоянном перекрёстке попытка начинается только при мигании и оценивает обе обязанности', () => {
+  const flashing = 'flashing-yellow';
+  const make = (site, arm) => makeEpisode({ id: 'flash', scenarioId: arm.flashingExercise, origin: arm.origin, seed: 1,
+    site, direction: arm.direction, free: true });
+  const step = (episode, arm, along, speed, vehicles = [], signal = flashing) =>
+    tickEpisode(episode, carAt(arm, along, speed), 0.3, vehicles, signal);
+  for (const [stop, busy, failures] of [[true, false, []], [false, false, ['stop']], [true, true, ['traffic']], [false, true, ['stop', 'traffic']]]) {
+    const episode = make(stopSite, secondary);
+    step(episode, secondary, -18, 8, [], 'red');
+    assert.equal(episode.shown, false);
+    step(episode, secondary, -17, 7);
+    assert.equal(episode.shown, true);
+    step(episode, secondary, secondary.line - 3.2, stop ? 0 : 1.5);
+    step(episode, secondary, secondary.entry - 1.6, 3, busy ? [carAt(major, -15, 8)] : []);
+    const result = step(episode, secondary, 13, 5);
+    assert.equal(result.outcome, failures.length ? 'failed' : 'passed');
+    assert.deepEqual(result.violations, failures);
+  }
+  const yieldSite = signedJunctions.find(({ node }) => node === 'northBridgeEast');
+  const arm = yieldSite.approaches.find(({ sign }) => sign === 'yield');
+  const cross = yieldSite.approaches.find(({ sign }) => sign === 'main');
+  const attempt = make(yieldSite, arm);
+  step(attempt, arm, -19, 5);
+  assert.equal(episodeActor(attempt), null);
+  step(attempt, arm, arm.entry - 1.6, 5, [carAt(cross, -16, 8)]);
+  assert.deepEqual(step(attempt, arm, 13, 5).violations, ['decision']);
+  const early = make(yieldSite, arm);
+  step(early, arm, -19, 8, [], 'green');
+  assert.equal(step(early, arm, arm.entry - 1.6, 8, [], 'green').shown, false);
+
+  const waiting = make(stopSite, secondary);
+  step(waiting, secondary, secondary.line - 3.2, 0, [], 'red');
+  assert.equal(waiting.shown, false);
+  step(waiting, secondary, secondary.entry - 1.6, 3);
+  assert.equal(step(waiting, secondary, 13, 5).outcome, 'passed');
 });
 
 test('затор назначается только у постоянного размеченного перекрёстка и ожидает зелёного', () => {

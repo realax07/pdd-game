@@ -6,6 +6,7 @@ import { footprint, movingFootprintsOverlap } from './vehicle-collision.mjs';
 import { barrierAt, evaluateSafety, redYellowSignal, yellowSignal } from './safety-rules.mjs';
 import { controlledCrossingLine, crossingActor, crossingSignal, evaluateCrossing } from './crossing-driving.mjs';
 import { defaultVehicle } from './vehicles.mjs';
+import { controlledJunctions, updateJunctionApproach } from './junction-control.mjs';
 import { emergencyDeceleration, emergencyPressureRate, handbrakeDeceleration, handbrakePressureRate,
   normalDeceleration, normalStoppingDistance, roadGrip, servicePressureRate } from './braking.mjs';
 
@@ -146,6 +147,7 @@ export function advanceCar(car, input, dt, nearby = [], move = referenceMotion) 
 
 export function trainingOrigin(id) {
   if (id === 'roundabout-drive') return roundaboutOrigin;
+  if (id === 'flashing-stop') return flashingStopPractice().approach.origin;
   if (['rail-crossing', 'unbarred-rail', 'rail-queue'].includes(id)) {
     const freight = streets.find(({ id }) => id === 'freight-avenue');
     return alongPath(freight, 47);
@@ -154,9 +156,21 @@ export function trainingOrigin(id) {
   return getScenario(id).location === 'junction' ? { x: trainingJunction.x, z: trainingJunction.z, yaw: 0 } : trainingStreet;
 }
 
+function flashingStopPractice() {
+  const site = controlledJunctions.find(({ node }) => node === 'north');
+  return { site, approach: site.approaches.find(({ street }) => street.id === 'park-link') };
+}
+
 export function makeEpisode({ id, scenarioId, origin, seed, site, direction, roadHalf, free = false }) {
+  if (!site && scenarioId === 'flashing-stop') {
+    const practice = flashingStopPractice();
+    site = practice.site;
+    direction = practice.approach.direction;
+  }
+  const arm = site?.approaches?.[direction];
   return {
     id, scenario: getScenario(scenarioId), origin, seed, site, direction, roadHalf, free,
+    junctionExercise: arm?.flashingExercise === scenarioId ? arm : undefined,
     variant: variantOf(scenarioId, seed), shown: false, seconds: 0, elapsed: 0,
     topSpeed: 0, stopped: 0, indicatorTime: 0, violations: new Set(), committed: false,
     startedInLane: null,
@@ -198,7 +212,7 @@ export function episodeActor(episode, t = episode.actorSeconds ?? episode.second
     case 'equal':
     case 'flashing-junction':
     case 'main-road-bend-drive':
-      return { side: 28 - move, along: -1.8, yaw: episode.origin.yaw + Math.PI / 2, kind: 'car' };
+      return episode.junctionExercise ? null : { side: 28 - move, along: -1.8, yaw: episode.origin.yaw + Math.PI / 2, kind: 'car' };
     case 'roundabout-drive': {
       const path = circleActor(t);
       return { ...path, yaw: episode.origin.yaw + path.relativeYaw };
@@ -253,10 +267,44 @@ export function episodeResult(episode, preferred) {
   };
 }
 
+function tickFlashingJunction(episode, car, traffic, dt, signal, along, side) {
+  const approach = episode.junctionExercise;
+  const front = along + (car.length ?? 4.7) / 2;
+  const distance = Math.hypot(along, side);
+  const inbound = side > 0.15 && side < approach.half && Math.cos(car.yaw - approach.origin.yaw) > 0.81;
+  const progress = episode.approachProgress ??= { stopped: 0, crossedLine: false, entered: false };
+  if (!episode.shown) {
+    const flashing = signal === 'flashing-yellow';
+    const alreadyPastLine = front > approach.line && (!flashing || !(progress.front <= approach.line));
+    if (episode.elapsed > 38 || distance > 59 || inbound && alreadyPastLine) return episodeResult(episode, 'aborted');
+    if (!inbound || along < approach.line - 28) return null;
+    if (!flashing) {
+      updateJunctionApproach(progress, { site: episode.site, approach, front }, car, traffic, dt, signal);
+      return null;
+    }
+    episode.shown = true;
+  }
+  episode.seconds += dt;
+  episode.topSpeed = Math.max(episode.topSpeed, Math.abs(car.speed) * 3.6);
+  if (inbound && along < 7 && !episode.committed) {
+    updateJunctionApproach(progress, { site: episode.site, approach, front }, car, traffic, dt, signal);
+    if (progress.missedStop) episode.violations.add('stop');
+    if (progress.missedYield) episode.violations.add(approach.sign === 'stop' ? 'traffic' : 'decision');
+    episode.committed = progress.entered;
+  }
+  if (episode.committed && (along >= 11 || along > approach.entry && Math.abs(side) >= 11)) return episodeResult(episode, 'passed');
+  if (episode.seconds > 115 || distance > 59 || Math.abs(side) > 17) return episodeResult(episode, 'aborted');
+  return null;
+}
+
 export function tickEpisode(episode, car, dt, traffic, activeSignal) {
   const { scenario, origin, variant } = episode;
   const { along, side } = measure(origin, car);
   episode.elapsed += dt;
+  if (episode.junctionExercise) {
+    const signal = episode.free ? activeSignal : 'flashing-yellow';
+    return tickFlashingJunction(episode, car, traffic ?? [], dt, signal, along, side);
+  }
   const startOfExercise = scenario.id === 'emergency-stop' ? -45 : episode.free ? -40 : -26;
   if (!episode.shown && (!episode.free || Math.cos(origin.yaw - car.yaw) > 0.9) && along >= startOfExercise && along < 0 && side > 0 && side < 7.5) {
     episode.shown = true;
@@ -380,6 +428,9 @@ export function tickEpisode(episode, car, dt, traffic, activeSignal) {
 }
 
 export function objective(episode) {
+  if (episode.free && episode.junctionExercise && !episode.shown) {
+    return 'Следите за текущим сигналом и знаками приоритета на перекрёстке.';
+  }
   if (episode.scenario.id === 'lane' && episode.variant.paint === 'solid') {
     return 'Проедьте прямо в своей полосе. Соседняя полоса отделена сплошной линией.';
   }

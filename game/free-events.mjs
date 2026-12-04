@@ -7,7 +7,7 @@ const chance = { failed: 0.68, seen: 0.36, passed: 0.25 };
 const lookAhead = 43;
 const approaches = roadSites.flatMap((site) => siteApproaches(site).flatMap((approach) => {
   const events = approachEvents(site, approach);
-  return events.length ? [{ origin: approach.origin, direction: approach.direction, half: approach.half, site, events }] : [];
+  return events.length ? [{ ...approach, site, events }] : [];
 }));
 
 export function createEventPlanner(random = Math.random) {
@@ -18,7 +18,16 @@ export function createEventPlanner(random = Math.random) {
     for (const [id, { x, z }] of visited) {
       if ((car.x - x) ** 2 + (car.z - z) ** 2 > 85 ** 2) visited.delete(id);
     }
-    const nearby = approaches.filter(({ origin, half }) => {
+    let street;
+    const nearby = approaches.filter(({ origin, half, flashingExercise, street: approachStreet, site }) => {
+      if (flashingExercise) {
+        if ((car.x - origin.x) ** 2 + (car.z - origin.z) ** 2 > 58 ** 2) return false;
+        street ??= streetAt(car) ?? false;
+        if (street?.street !== approachStreet) return false;
+        const inbound = approachStreet.to === site.node;
+        const remaining = inbound ? approachStreet.length - street.along : street.along;
+        return street.direction === (inbound ? 1 : -1) && street.side > 0.3 && remaining >= 24 && remaining <= 51;
+      }
       if ((car.x - origin.x) ** 2 + (car.z - origin.z) ** 2 > 49 ** 2 || Math.cos(origin.yaw - car.yaw) < 0.93) return false;
       const { along, side } = measure(origin, car);
       return along >= -48 && along <= -32 && side > 0.3 && side < (half ?? 7.1) - 0.4;

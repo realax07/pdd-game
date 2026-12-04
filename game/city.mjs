@@ -54,7 +54,7 @@ async function startGodot(canvas) {
   return bridge;
 }
 
-export async function createWorld(canvas) {
+export async function createWorld(canvas, citySignal = junctionSignal) {
   const bridge = await startGodot(canvas);
   const fleet = createTraffic();
   const cityFleetSize = fleet.length;
@@ -91,7 +91,7 @@ export async function createWorld(canvas) {
 
   function signalAt(site, axis, seconds) {
     if (practice && (site.node === 'market' || circlePractice && site.roundabout)) return null;
-    return junctionSignal(site, axis, seconds);
+    return citySignal(site, axis, seconds);
   }
 
   function updateTraffic(episode, player, dt, junctionTime) {

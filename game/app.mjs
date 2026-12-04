@@ -5,7 +5,7 @@ import roadPolygons from './road-polygons.mjs';
 import { createDrivingCoach } from './driving-coach.mjs';
 import { createEventPlanner } from './free-events.mjs';
 import { observations, observationRules } from './observations.mjs';
-import { junctionSignal } from './junction-control.mjs';
+import { createJunctionSignals } from './junction-control.mjs';
 import { roadSites, siteApproaches } from './road-sites.mjs';
 import { defaultVehicle, validPaint, vehicleById, vehicles } from './vehicles.mjs';
 import {
@@ -304,6 +304,7 @@ export async function mount(root, account, token) {
   let driveDistance = 0;
   let driveSeconds = 0;
   let planEvent = createEventPlanner();
+  const junctionSignals = createJunctionSignals();
   let lastFrame = performance.now();
   let hudTime = 0;
   let coach = createDrivingCoach();
@@ -338,7 +339,7 @@ export async function mount(root, account, token) {
   }
 
   try {
-    world = await createWorld(elements.world);
+    world = await createWorld(elements.world, junctionSignals.signalAt);
   } catch (error) {
     console.error('Не удалось создать трёхмерную сцену.', error);
     root.classList.add('no-webgl');
@@ -596,7 +597,9 @@ export async function mount(root, account, token) {
       planEvent = createEventPlanner();
       driveDistance = 0;
       driveSeconds = 0;
-      coach = createDrivingCoach(mode === 'free_drive' ? saveObservation : undefined);
+      junctionSignals.reset();
+      if (episode?.junctionExercise) junctionSignals.startFlashing(episode.site, driveSeconds, true);
+      coach = createDrivingCoach(mode === 'free_drive' ? saveObservation : undefined, junctionSignals.signalAt);
       lastWarning = null;
       elements['driving-warning'].hidden = true;
       rideResults = [];
@@ -641,6 +644,7 @@ export async function mount(root, account, token) {
       const next = await createEpisode(id, origin, seed(), site, direction, roadHalf);
       if (next) {
         episode = next;
+        if (episode.junctionExercise) junctionSignals.startFlashing(episode.site, driveSeconds);
         updateTask();
       }
     } catch (error) {
@@ -655,7 +659,8 @@ export async function mount(root, account, token) {
     if (!episode) return;
     const completed = episode;
     episode = null;
-    if (!leaving && completed.free && completed.shown) aftermath = completed;
+    if (completed.junctionExercise) junctionSignals.restore(completed.site, driveSeconds);
+    else if (!leaving && completed.free && completed.shown) aftermath = completed;
     queue.data.set(completed.id, result);
     queue.save();
     flush();
@@ -718,6 +723,7 @@ export async function mount(root, account, token) {
     aftermath = null;
     drive = null;
     car = null;
+    junctionSignals.reset();
     world?.setPracticeScenario();
     decisionAttempt = null;
     resultView = null;
@@ -775,13 +781,6 @@ export async function mount(root, account, token) {
       advanceCar(car, keys, dt, vehicles, world.motion);
       throttle = !car.braking && (keys.gas || keys.reverse && car.speed < 0);
       driveSeconds += dt;
-      const warning = dt > 0 && (drive.mode === 'free_drive' || practice?.scenarioId === 'lane') ? coach(car, vehicles, dt, driveSeconds) : null;
-      if (warning !== lastWarning) {
-        lastWarning = warning;
-        elements['driving-warning'].hidden = !warning;
-        elements['warning-text'].textContent = warning?.text ?? '';
-        elements['warning-rules'].textContent = warning?.rules ?? '';
-      }
       cooldown = Math.max(0, cooldown - dt);
       const travel = Math.abs(car.speed) * dt;
       driveDistance += travel;
@@ -789,7 +788,7 @@ export async function mount(root, account, token) {
       const tick = (current) => {
         const junction = current.site?.kind === 'signalJunction' ? current.site : null;
         const axis = junction?.approaches[current.direction]?.axis;
-        return tickEpisode(current, car, dt, vehicles, junction && junctionSignal(junction, axis, driveSeconds));
+        return tickEpisode(current, car, dt, vehicles, junction && junctionSignals.signalAt(junction, axis, driveSeconds));
       };
       if (aftermath) {
         tick(aftermath);
@@ -797,9 +796,21 @@ export async function mount(root, account, token) {
         if (Math.hypot(along, side) > 76 || along > 52
           || (aftermath.scenario.id === 'emergency-stop' && aftermath.seconds > 18 && along < -36)) aftermath = null;
       }
-      if (episode) {
-        const result = tick(episode);
+      const current = episode;
+      if (current) {
+        const shown = current.shown;
+        const result = tick(current);
         if (result) finish(result);
+        else if (current.junctionExercise && current.shown !== shown) updateTask();
+      }
+      const gradedApproach = current?.shown ? current.junctionExercise : undefined;
+      const warning = dt > 0 && (drive.mode === 'free_drive' || practice?.scenarioId === 'lane')
+        ? coach(car, vehicles, dt, driveSeconds, gradedApproach) : null;
+      if (warning !== lastWarning) {
+        lastWarning = warning;
+        elements['driving-warning'].hidden = !warning;
+        elements['warning-text'].textContent = warning?.text ?? '';
+        elements['warning-rules'].textContent = warning?.rules ?? '';
       }
       if (car.speed > 0.8) nextEpisode();
     }

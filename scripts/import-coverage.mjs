@@ -67,7 +67,8 @@ for (const name of fileList('pravila').sort((a, b) => Number(a.match(/\d+/)[0]) 
     for (let number = line; number <= end; number++) {
       const text = lines[number - 1].trim();
       if (text.startsWith('(') || text.startsWith('<') || text.startsWith('>') || /^(?:\[|Популярные|Подробнее)/.test(text)) continue;
-      if (/^[-–—]\s+\S/.test(text) || /(?:^|[\s,])(если|кроме|исключени\S*|допускается)(?=[\s,.:;]|$)/iu.test(text)) {
+      const priorityUnderFlashing = id === '13.3' && /^При желтом мигающем сигнале/u.test(text);
+      if (priorityUnderFlashing || /^[-–—]\s+\S/.test(text) || /(?:^|[\s,])(если|кроме|исключени\S*|допускается)(?=[\s,.:;]|$)/iu.test(text)) {
         const caseId = `${id}:${number - line + 1}`;
         if (revision === SOURCE_REVISION && id === '15.3' && /^- если за переездом образовался затор/u.test(text)) {
           mapped.set(`rule-case:${caseId}`, [{ id: 'rail-queue', format: 'driving' }]);
@@ -77,6 +78,9 @@ for (const name of fileList('pravila').sort((a, b) => Number(a.match(/\d+/)[0]) 
         }
         if (revision === SOURCE_REVISION && id === '6.2' && /^- ЗЕЛЕНЫЙ МИГАЮЩИЙ СИГНАЛ/u.test(text)) {
           mapped.set(`rule-case:${caseId}`, [{ id: 'green-flashing-signal', format: 'driving' }]);
+        }
+        if (revision === SOURCE_REVISION && (priorityUnderFlashing || id === '6.2' && /^- ЖЕЛТЫЙ МИГАЮЩИЙ СИГНАЛ/u.test(text))) {
+          mapped.set(`rule-case:${caseId}`, ['flashing-junction', 'flashing-stop'].map((id) => ({ id, format: 'driving' })));
         }
         if (revision === SOURCE_REVISION && id === '6.10' && /движение всех транспортных средств.*случаев.*6\.14/u.test(text)) {
           mapped.set(`rule-case:${caseId}`, [{ id: 'officer-raised', format: 'driving' }]);

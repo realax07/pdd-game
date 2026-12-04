@@ -25,8 +25,8 @@ const junctionPrompts = {
 const gapPrompt = { code: 'distance', text: 'Увеличьте дистанцию до автомобиля впереди.', rules: 'ПДД 9.10' };
 const lightsPrompt = { code: 'lights', text: 'Включите ближний свет.', rules: 'ПДД 19.5' };
 
-export function createDrivingCoach(observe = () => {}) {
-  const observeJunction = createJunctionObserver();
+export function createDrivingCoach(observe = () => {}, signalAt) {
+  const observeJunction = createJunctionObserver(signalAt);
   let previous;
   let previousPaint;
   let armed = false;
@@ -41,7 +41,7 @@ export function createDrivingCoach(observe = () => {}) {
   let unlitTime = 0;
   let unlitRecorded = false;
 
-  return function coach(car, vehicles, dt, seconds = 0) {
+  return function coach(car, vehicles, dt, seconds = 0, gradedApproach) {
     const moving = Math.abs(car.speed) > 0.05 && car.surface === 'road';
     const current = moving ? streetAt(car, previous) : null;
     const painted = current && centerMarkings.get(current.street)?.find(({ from, to }) => current.along > from && current.along < to);
@@ -104,7 +104,7 @@ export function createDrivingCoach(observe = () => {}) {
       emit('drive-posted-speed', speedFailure);
     }
 
-    const junctionError = observeJunction(car, vehicles, dt, seconds);
+    const junctionError = observeJunction(car, vehicles, dt, seconds, gradedApproach);
     if (junctionError) emit(junctionError, junctionPrompts[junctionError]);
 
     if (!next && car.surface === 'road' && car.speed >= 3.2) {

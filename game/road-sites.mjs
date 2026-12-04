@@ -9,7 +9,7 @@ export const siteTypes = {
   openRail: { events: ['unbarred-rail', 'rail-queue'], twoWay: true, gap: 2 },
   busStop: { events: ['bus-departure-drive'] },
   speedZone: { events: [] },
-  signalJunction: { events: ['blocked-junction'] },
+  signalJunction: { events: ['blocked-junction', 'flashing-junction', 'flashing-stop'] },
 };
 
 const rails = [
@@ -65,8 +65,9 @@ export function siteApproaches(site) {
 }
 
 export function approachEvents(site, approach) {
-  if (site.kind === 'signalJunction' && !approach.queue) return [];
-  return siteTypes[site.kind].events;
+  const { events } = siteTypes[site.kind];
+  if (site.kind !== 'signalJunction') return events;
+  return events.filter((id) => id === 'blocked-junction' ? approach.queue : id === approach.flashingExercise);
 }
 
 export const unboundEvents = ['white-cane', 'emergency-stop'];
