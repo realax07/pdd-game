@@ -584,7 +584,7 @@ export async function mount(root, account, token) {
         car = startCar(origin, selected.startDistance ?? 33, selected.startSide, scenarioId !== 'running-lights', choice);
         car.speed = episode.variant.startSpeed ?? 0;
         wet = Boolean(episode.variant.wet);
-        world.setPracticeScenario(scenarioId, episode.variant, episode.site);
+        world.setPracticeScenario(scenarioId, episode.variant, episode.site, episode.busLane);
       } else {
         episode = null;
         practice = null;

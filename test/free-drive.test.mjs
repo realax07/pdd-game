@@ -1,12 +1,73 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { getScenario } from '../game/catalog.mjs';
+import { busLaneStation, busLanes, createBusLaneObserver } from '../game/bus-lanes.mjs';
 import { obstructionAt, surfaceAt } from '../game/district.mjs';
 import { createDrivingCoach } from '../game/driving-coach.mjs';
 import { createEventPlanner } from '../game/free-events.mjs';
 import { roadMarkings } from '../game/road-markings.mjs';
 import { freeEvents, roadSites, siteApproaches, siteTypes } from '../game/road-sites.mjs';
 import { episodeActor, makeEpisode, project, railState, startCar, tickEpisode } from '../game/simulation.mjs';
+import { createTraffic } from '../game/traffic.mjs';
+import { footprint, footprintsOverlap } from '../game/vehicle-collision.mjs';
+
+const roadCar = (origin, side, along, speed = 5) => ({ ...startCar(origin), ...project(origin, side, along), speed });
+
+test('выделенная полоса занимает только одну сторону улицы и имеет прерывистый участок у поворота', () => {
+  assert.equal(busLanes.length, 3);
+  for (const lane of busLanes) {
+    assert.equal(surfaceAt(project(lane.origin, lane.street.half + 0.82, lane.start)).type, 'sidewalk');
+    const marks = roadMarkings.filter(({ street }) => street === lane.street);
+    const at = busLaneStation(lane, (lane.start + lane.dashed) / 2);
+    assert.equal(marks.filter(({ offset, from, to }) => Math.sign(offset) === lane.direction && Math.abs(offset) > 3 && at >= from && at <= to)
+      .map(({ type }) => type).join(','), 'bus-lane-solid');
+    assert.ok(marks.some(({ type, offset }) => type === 'bus-lane-dashed' && Math.sign(offset) === lane.direction));
+    const coach = createBusLaneObserver();
+    const { origin } = lane;
+    assert.deepEqual(coach(roadCar(origin, 1.8, -61), [], 0.1), []);
+    assert.deepEqual(coach(roadCar(origin, 5.25, -60), [], 0.1), ['solid']);
+    assert.deepEqual(coach(roadCar(origin, 5.25, -59), [], 0.1), []);
+    assert.deepEqual(coach(roadCar(origin, 5.25, 16), [], 0.1), []);
+  }
+});
+
+test('в свободной езде прерывистая разрешает поворот, а проезд прямо по выделенной фиксируется', () => {
+  const { origin, exit } = busLanes[0];
+  for (const [side, destination, errors] of [[5.25, exit, []], [1.8, exit, ['turn-lane']], [5.25, origin, ['through']], [1.8, origin, []]]) {
+    const coach = createBusLaneObserver();
+    assert.deepEqual(coach(roadCar(origin, 1.8, -32), [], 0.1), []);
+    assert.deepEqual(coach(roadCar(origin, side, -21), [], 0.1), []);
+    assert.deepEqual(coach(roadCar(destination, 1.8, 17), [], 0.1), errors);
+  }
+  const coach = createBusLaneObserver();
+  const bus = { ...roadCar(origin, 5.25, -28, 8), model: 'bus', length: 11.8 };
+  coach(roadCar(origin, 1.8, -17), [bus], 0.1);
+  assert.deepEqual(coach(roadCar(origin, 5.25, -17, 3), [bus], 0.1), ['traffic']);
+  assert.deepEqual(coach(roadCar(origin, 5.25, -16, 3), [bus], 0.1), []);
+});
+
+test('отработка поворота различает перестроение, помеху автобусу и запрещающий сигнал', () => {
+  const lane = busLanes[0];
+  const bus = { ...roadCar(lane.origin, 5.25, -30, 8), model: 'bus', length: 11.8 };
+  const start = startCar(lane.origin, getScenario('bus-lane-turn').startDistance);
+  for (const busLead of [false, true]) {
+    const buses = createTraffic(undefined, lane, busLead).filter(({ model }) => model === 'bus');
+    assert.ok(buses.every((actor) => !footprintsOverlap(footprint(start), footprint(actor))));
+  }
+  for (const [side, traffic, signal, errors] of [[5.25, [], 'green', []], [1.8, [], 'green', ['turn-lane']],
+    [5.25, [bus], 'green', ['traffic']], [5.25, [], 'red', ['signal']]]) {
+    const episode = makeEpisode({ id: 'turn-test', scenarioId: 'bus-lane-turn', origin: lane.origin, seed: 1 });
+    const approach = episode.site.approaches[episode.direction];
+    assert.equal(lane.street, approach.street);
+    assert.ok(Math.abs(lane.line - approach.line) < 0.03);
+    tickEpisode(episode, roadCar(lane.origin, 1.8, -49), 0.1, [], 'green');
+    tickEpisode(episode, roadCar(lane.origin, side, -20, 3), 0.1, traffic, 'green');
+    tickEpisode(episode, roadCar(lane.origin, side, -7, 4), 0.1, traffic, signal);
+    const result = tickEpisode(episode, roadCar(lane.exit, 1.8, 16), 0.1, [], signal);
+    assert.equal(result.outcome, errors.length ? 'failed' : 'passed');
+    assert.deepEqual(result.violations, errors);
+  }
+});
 
 const zebra = roadSites.find(({ kind }) => kind === 'zebra');
 const rail = roadSites.find(({ kind }) => kind === 'gatedRail');

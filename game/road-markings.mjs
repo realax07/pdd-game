@@ -1,5 +1,6 @@
 import { alongPath, junctions, streets } from './district.mjs';
 import { roadSites, siteTypes } from './road-sites.mjs';
+import { busLaneBoundary, busLanes, busLaneStation } from './bus-lanes.mjs';
 
 const nodes = new Map(junctions.map((node) => [node.id, node]));
 
@@ -38,8 +39,26 @@ export const roadMarkings = streets.flatMap((street) => {
     for (const side of [-1, 1]) line(begin, end, side * 0.16, 0.13, 'center');
   } else if (street.center === 'solid') line(begin, end, 0, 0.15, 'center');
   if (street.half >= 7) {
+    const busLane = busLanes.find((candidate) => candidate.street === street);
+    const busInterval = busLane && [busLaneStation(busLane, busLane.start), busLaneStation(busLane, busLane.line)].sort((a, b) => a - b);
     for (const side of [-1, 1]) {
-      for (let start = begin; start + 2.9 <= end; start += 6.3) line(start, start + 2.9, side * 3.54, 0.13, 'lane');
+      for (let start = begin; start + 2.9 <= end; start += 6.3) {
+        const stop = start + 2.9;
+        if (side === busLane?.direction && stop > busInterval[0] && start < busInterval[1]) {
+          if (start < busInterval[0]) line(start, busInterval[0], side * busLaneBoundary, 0.13, 'lane');
+          if (stop > busInterval[1]) line(busInterval[1], stop, side * busLaneBoundary, 0.13, 'lane');
+        } else line(start, stop, side * busLaneBoundary, 0.13, 'lane');
+      }
+    }
+    if (busLane) {
+      const addBusLine = (a, b, type) => {
+        const [from, to] = [busLaneStation(busLane, a), busLaneStation(busLane, b)].sort((left, right) => left - right);
+        line(from, to, busLane.direction * busLaneBoundary, 0.15, type);
+      };
+      addBusLine(busLane.start, busLane.dashed, 'bus-lane-solid');
+      for (let at = busLane.dashed + 1.1; at + 1 < busLane.line; at += 4.2) {
+        addBusLine(at, Math.min(at + 2.4, busLane.line), 'bus-lane-dashed');
+      }
     }
   }
   return marks;

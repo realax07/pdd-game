@@ -28,13 +28,13 @@
       "reference": 5
     },
     "rule-case": {
-      "linked": 8,
-      "review": 239,
+      "linked": 9,
+      "review": 238,
       "reference": 0
     },
     "sign": {
-      "linked": 13,
-      "review": 308,
+      "linked": 14,
+      "review": 307,
       "reference": 0
     },
     "ticket": {
@@ -43,8 +43,8 @@
       "reference": 0
     },
     "marking": {
-      "linked": 11,
-      "review": 37,
+      "linked": 12,
+      "review": 36,
       "reference": 0
     }
   },
@@ -140,7 +140,7 @@
     {"id":"rule-case:5.2:5","path":"content/pdd/pravila/r5_Obyazannosti-passazhirov.md","line":18,"endLine":18,"status":"review","task":"PDD-016"},
     {"id":"rule-case:5.2:7","path":"content/pdd/pravila/r5_Obyazannosti-passazhirov.md","line":20,"endLine":20,"status":"review","task":"PDD-016"},
     {"id":"rule:6.1","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":6,"endLine":11,"status":"partial","scenarios":["pdd-6-1"],"formats":["decision"],"task":"PDD-010"},
-    {"id":"rule:6.2","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":12,"endLine":25,"status":"partial","scenarios":["signal","flashing-junction","flashing-stop","finishing-green","yellow-signal","green-flashing-signal","red-yellow-signal","pedestrian-green","drive-red-signal","drive-yellow-signal"],"formats":["driving","observation"],"task":"PDD-010"},
+    {"id":"rule:6.2","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":12,"endLine":25,"status":"partial","scenarios":["signal","bus-lane-turn","flashing-junction","flashing-stop","finishing-green","yellow-signal","green-flashing-signal","red-yellow-signal","pedestrian-green","drive-red-signal","drive-yellow-signal"],"formats":["driving","observation"],"task":"PDD-010"},
     {"id":"rule-case:6.2:3","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":14,"endLine":14,"status":"review","task":"PDD-010"},
     {"id":"rule-case:6.2:5","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":16,"endLine":16,"status":"partial","scenarios":["green-flashing-signal"],"formats":["driving"],"task":"PDD-010"},
     {"id":"rule-case:6.2:7","path":"content/pdd/pravila/r6_Signali-svetofora-i-regulirovshhika.md","line":18,"endLine":18,"status":"review","task":"PDD-010"},
@@ -192,7 +192,7 @@
     {"id":"rule-case:8.1:1","path":"content/pdd/pravila/r8_Nachalo-dvizheniya-manevrirovanie.md","line":6,"endLine":6,"status":"review","task":"PDD-010"},
     {"id":"rule:8.2","path":"content/pdd/pravila/r8_Nachalo-dvizheniya-manevrirovanie.md","line":15,"endLine":18,"status":"partial","scenarios":["lane","start-from-curb","drive-lane-indicator"],"formats":["driving","observation"],"task":"PDD-010"},
     {"id":"rule:8.3","path":"content/pdd/pravila/r8_Nachalo-dvizheniya-manevrirovanie.md","line":19,"endLine":21,"status":"partial","scenarios":["yard-exit"],"formats":["decision"],"task":"PDD-010"},
-    {"id":"rule:8.4","path":"content/pdd/pravila/r8_Nachalo-dvizheniya-manevrirovanie.md","line":22,"endLine":23,"status":"partial","scenarios":["lane","both-lanes"],"formats":["driving","decision"],"task":"PDD-010"},
+    {"id":"rule:8.4","path":"content/pdd/pravila/r8_Nachalo-dvizheniya-manevrirovanie.md","line":22,"endLine":23,"status":"partial","scenarios":["lane","bus-lane-turn","both-lanes","drive-bus-lane-yield"],"formats":["driving","decision","observation"],"task":"PDD-010"},
     {"id":"rule:8.5","path":"content/pdd/pravila/r8_Nachalo-dvizheniya-manevrirovanie.md","line":24,"endLine":28,"status":"partial","scenarios":["mandatory-right"],"formats":["driving"],"task":"PDD-010"},
     {"id":"rule-case:8.5:1","path":"content/pdd/pravila/r8_Nachalo-dvizheniya-manevrirovanie.md","line":24,"endLine":24,"status":"review","task":"PDD-010"},
     {"id":"rule-case:8.5:3","path":"content/pdd/pravila/r8_Nachalo-dvizheniya-manevrirovanie.md","line":26,"endLine":26,"status":"review","task":"PDD-010"},
@@ -358,14 +358,14 @@
     {"id":"rule:17.4","path":"content/pdd/pravila/r17_Dvizhenie-v-zhilikh-zonakh.md","line":15,"endLine":32,"status":"partial","scenarios":["courtyard-exit"],"formats":["decision"],"task":"PDD-012"},
     {"id":"rule:18.1","path":"content/pdd/pravila/r18_Prioritet-marshrutnikh-transportnikh-sredstv.md","line":6,"endLine":7,"status":"partial","scenarios":["tram-depot"],"formats":["decision"],"task":"PDD-012"},
     {"id":"rule-case:18.1:1","path":"content/pdd/pravila/r18_Prioritet-marshrutnikh-transportnikh-sredstv.md","line":6,"endLine":6,"status":"review","task":"PDD-012"},
-    {"id":"rule:18.2","path":"content/pdd/pravila/r18_Prioritet-marshrutnikh-transportnikh-sredstv.md","line":8,"endLine":30,"status":"partial","scenarios":["pdd-18-2"],"formats":["decision"],"task":"PDD-012"},
+    {"id":"rule:18.2","path":"content/pdd/pravila/r18_Prioritet-marshrutnikh-transportnikh-sredstv.md","line":8,"endLine":30,"status":"partial","scenarios":["bus-lane-turn","pdd-18-2","drive-bus-lane","drive-bus-lane-through","drive-bus-lane-turn"],"formats":["driving","decision","observation"],"task":"PDD-012"},
     {"id":"rule-case:18.2:1","path":"content/pdd/pravila/r18_Prioritet-marshrutnikh-transportnikh-sredstv.md","line":8,"endLine":8,"status":"review","task":"PDD-012"},
     {"id":"rule-case:18.2:4","path":"content/pdd/pravila/r18_Prioritet-marshrutnikh-transportnikh-sredstv.md","line":11,"endLine":11,"status":"review","task":"PDD-012"},
     {"id":"rule-case:18.2:7","path":"content/pdd/pravila/r18_Prioritet-marshrutnikh-transportnikh-sredstv.md","line":14,"endLine":14,"status":"review","task":"PDD-012"},
     {"id":"rule-case:18.2:10","path":"content/pdd/pravila/r18_Prioritet-marshrutnikh-transportnikh-sredstv.md","line":17,"endLine":17,"status":"review","task":"PDD-012"},
     {"id":"rule-case:18.2:13","path":"content/pdd/pravila/r18_Prioritet-marshrutnikh-transportnikh-sredstv.md","line":20,"endLine":20,"status":"review","task":"PDD-012"},
     {"id":"rule-case:18.2:16","path":"content/pdd/pravila/r18_Prioritet-marshrutnikh-transportnikh-sredstv.md","line":23,"endLine":23,"status":"review","task":"PDD-012"},
-    {"id":"rule-case:18.2:22","path":"content/pdd/pravila/r18_Prioritet-marshrutnikh-transportnikh-sredstv.md","line":29,"endLine":29,"status":"review","task":"PDD-012"},
+    {"id":"rule-case:18.2:22","path":"content/pdd/pravila/r18_Prioritet-marshrutnikh-transportnikh-sredstv.md","line":29,"endLine":29,"status":"partial","scenarios":["bus-lane-turn"],"formats":["driving"],"task":"PDD-012"},
     {"id":"rule:18.3","path":"content/pdd/pravila/r18_Prioritet-marshrutnikh-transportnikh-sredstv.md","line":31,"endLine":33,"status":"partial","scenarios":["bus-departure-drive","bus-departure"],"formats":["driving","decision"],"task":"PDD-012"},
     {"id":"rule:19.1","path":"content/pdd/pravila/r19_Polzovanie-vneshnimi-svetovimi-priborami-i-zvukovimi-signalami.md","line":6,"endLine":13,"status":"partial","scenarios":["pdd-19-1"],"formats":["decision"],"task":"PDD-013"},
     {"id":"rule-case:19.1:3","path":"content/pdd/pravila/r19_Polzovanie-vneshnimi-svetovimi-priborami-i-zvukovimi-signalami.md","line":8,"endLine":8,"status":"review","task":"PDD-013"},
@@ -634,7 +634,7 @@
     {"id":"sign:5.12.1","path":"content/pdd/znaki/t5_Znaki-osobikh-predpisanii.md","line":54,"endLine":57,"status":"review","task":"PDD-017"},
     {"id":"sign:5.13.1","path":"content/pdd/znaki/t5_Znaki-osobikh-predpisanii.md","line":58,"endLine":61,"status":"review","task":"PDD-017"},
     {"id":"sign:5.13.2","path":"content/pdd/znaki/t5_Znaki-osobikh-predpisanii.md","line":62,"endLine":65,"status":"review","task":"PDD-017"},
-    {"id":"sign:5.14.1","path":"content/pdd/znaki/t5_Znaki-osobikh-predpisanii.md","line":66,"endLine":69,"status":"review","task":"PDD-017"},
+    {"id":"sign:5.14.1","path":"content/pdd/znaki/t5_Znaki-osobikh-predpisanii.md","line":66,"endLine":69,"status":"partial","scenarios":["bus-lane-turn","drive-bus-lane","drive-bus-lane-through"],"formats":["driving","observation"],"task":"PDD-017"},
     {"id":"sign:5.15.1","path":"content/pdd/znaki/t5_Znaki-osobikh-predpisanii.md","line":70,"endLine":73,"status":"review","task":"PDD-017"},
     {"id":"sign:5.15.2","path":"content/pdd/znaki/t5_Znaki-osobikh-predpisanii.md","line":74,"endLine":77,"status":"review","task":"PDD-017"},
     {"id":"sign:5.15.3","path":"content/pdd/znaki/t5_Znaki-osobikh-predpisanii.md","line":78,"endLine":81,"status":"review","task":"PDD-017"},
@@ -2445,7 +2445,7 @@
     {"id":"marking:1.20","url":"https://www.consultant.ru/document/cons_doc_LAW_2709/8b4d779e30a40c4f48df8edd7c7d2e1a12e91d77/","status":"review","task":"PDD-017"},
     {"id":"marking:1.21","url":"https://www.consultant.ru/document/cons_doc_LAW_2709/8b4d779e30a40c4f48df8edd7c7d2e1a12e91d77/","status":"review","task":"PDD-017"},
     {"id":"marking:1.22","url":"https://www.consultant.ru/document/cons_doc_LAW_2709/8b4d779e30a40c4f48df8edd7c7d2e1a12e91d77/","status":"review","task":"PDD-017"},
-    {"id":"marking:1.23.1","url":"https://www.consultant.ru/document/cons_doc_LAW_2709/8b4d779e30a40c4f48df8edd7c7d2e1a12e91d77/","status":"review","task":"PDD-017"},
+    {"id":"marking:1.23.1","url":"https://www.consultant.ru/document/cons_doc_LAW_2709/8b4d779e30a40c4f48df8edd7c7d2e1a12e91d77/","status":"partial","scenarios":["bus-lane-turn"],"formats":["driving"],"task":"PDD-017"},
     {"id":"marking:1.23.2","url":"https://www.consultant.ru/document/cons_doc_LAW_2709/8b4d779e30a40c4f48df8edd7c7d2e1a12e91d77/","status":"review","task":"PDD-017"},
     {"id":"marking:1.23.3","url":"https://www.consultant.ru/document/cons_doc_LAW_2709/8b4d779e30a40c4f48df8edd7c7d2e1a12e91d77/","status":"review","task":"PDD-017"},
     {"id":"marking:1.24.1","url":"https://www.consultant.ru/document/cons_doc_LAW_2709/8b4d779e30a40c4f48df8edd7c7d2e1a12e91d77/","status":"review","task":"PDD-017"},

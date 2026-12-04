@@ -7,6 +7,7 @@ import { barrierAt, evaluateSafety, redYellowSignal, yellowSignal } from './safe
 import { controlledCrossingLine, crossingActor, crossingSignal, evaluateCrossing, tramBoarding, tramStopZone } from './crossing-driving.mjs';
 import { defaultVehicle } from './vehicles.mjs';
 import { controlledJunctions, updateJunctionApproach } from './junction-control.mjs';
+import { busLanes, updateBusLane } from './bus-lanes.mjs';
 import { emergencyDeceleration, emergencyPressureRate, handbrakeDeceleration, handbrakePressureRate,
   normalDeceleration, normalStoppingDistance, roadGrip, servicePressureRate } from './braking.mjs';
 
@@ -149,6 +150,7 @@ export function trainingOrigin(id) {
   if (id === 'roundabout-drive') return roundaboutOrigin;
   if (id === 'flashing-stop') return flashingStopPractice().approach.origin;
   if (id === 'tram-boarding') return tramStops[0].origin;
+  if (id === 'bus-lane-turn') return busLanes[0].origin;
   if (['rail-crossing', 'unbarred-rail', 'rail-queue'].includes(id)) {
     const freight = streets.find(({ id }) => id === 'freight-avenue');
     return alongPath(freight, 47);
@@ -169,9 +171,15 @@ export function makeEpisode({ id, scenarioId, origin, seed, site, direction, roa
     direction = practice.approach.direction;
   }
   if (!site && scenarioId === 'tram-boarding') site = tramStops[0];
+  const busLane = scenarioId === 'bus-lane-turn' ? busLanes[0] : null;
+  if (busLane) {
+    site = controlledJunctions.find(({ node }) => node === busLane.node);
+    direction = site.approaches.find(({ street }) => street === busLane.street).direction;
+  }
   const arm = site?.approaches?.[direction];
   return {
     id, scenario: getScenario(scenarioId), origin, seed, site, direction, roadHalf, free,
+    busLane,
     junctionExercise: arm?.flashingExercise === scenarioId ? arm : undefined,
     variant: variantOf(scenarioId, seed), shown: false, seconds: 0, elapsed: 0,
     topSpeed: 0, stopped: 0, indicatorTime: 0, violations: new Set(), committed: false,
@@ -303,6 +311,28 @@ export function tickEpisode(episode, car, dt, traffic, activeSignal) {
   const { scenario, origin, variant } = episode;
   const { along, side } = measure(origin, car);
   episode.elapsed += dt;
+  if (episode.busLane) {
+    episode.shown = true;
+    episode.seconds += dt;
+    episode.topSpeed = Math.max(episode.topSpeed, Math.abs(car.speed) * 3.6);
+    const progress = episode.busLaneProgress ??= {};
+    for (const error of updateBusLane(progress, episode.busLane, car, traffic ?? [], dt)) episode.violations.add(error);
+    const approach = episode.site.approaches[episode.direction];
+    if (along < 4 && side > 0.15 && side < approach.half && Math.cos(car.yaw - origin.yaw) > 0.74) {
+      const state = episode.busSignalProgress ??= { stopped: 0, crossedLine: false, entered: false };
+      const front = along + (car.length ?? 4.7) / 2;
+      if (updateJunctionApproach(state, { site: episode.site, approach, front }, car, traffic ?? [], dt, activeSignal)) {
+        episode.violations.add('signal');
+      }
+    }
+    if (progress.exit === 'right') return episodeResult(episode, 'passed');
+    if (progress.exit === 'other') {
+      if (!episode.violations.size) return episodeResult(episode, 'aborted');
+      return episodeResult(episode, 'failed');
+    }
+    if (episode.elapsed > 115 || along < episode.busLane.start - 10 || Math.abs(side) > 24) return episodeResult(episode, 'aborted');
+    return null;
+  }
   if (episode.junctionExercise) {
     const signal = episode.free ? activeSignal : 'flashing-yellow';
     return tickFlashingJunction(episode, car, traffic ?? [], dt, signal, along, side);

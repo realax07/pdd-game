@@ -178,19 +178,20 @@ export async function createWorld(canvas, citySignal = junctionSignal) {
     markers.set(key, { key, template, x: origin.x, z: origin.z, yaw: origin.yaw, state });
   }
 
-  function setPracticeScenario(id, variant, site) {
+  function setPracticeScenario(id, variant, site, busLane) {
     practice = Boolean(id);
     circlePractice = id === 'roundabout-drive';
     wet = Boolean(variant?.wet);
     staticVehicle = null;
     train = null;
     passengerObstacle = null;
-    if (id === 'tram-boarding' || transitPractice) {
-      fleet = createTraffic(site?.kind === 'tramStop' ? site : undefined);
+    const needsTransitStart = id === 'tram-boarding' || Boolean(busLane);
+    if (needsTransitStart || transitPractice) {
+      fleet = createTraffic(site?.kind === 'tramStop' ? site : undefined, busLane, variant?.busLead);
       scripted = null;
       wheels.clear();
     }
-    transitPractice = id === 'tram-boarding';
+    transitPractice = needsTransitStart;
     markers.clear();
     previousEpisode = null;
   }

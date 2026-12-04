@@ -3,6 +3,7 @@ import { tram } from './crossing-driving.mjs';
 import { trafficControl } from './junction-control.mjs';
 import { episodeVehicle, measure, project } from './simulation.mjs';
 import { footprint, footprintsOverlap, movingFootprintsOverlap } from './vehicle-collision.mjs';
+import { busLanes, busRouteOffset } from './bus-lanes.mjs';
 
 const fleet = [
   ['wagon', 0xd1c1aa], ['hatch', 0xa7463e], ['crossover', 0x58728a], ['sedan', 0xc5cacc],
@@ -35,13 +36,23 @@ export function tramAvailable(actors, site) {
   return actors.some(({ atStop, stopTime }) => atStop === site.id && stopTime < tramDwell - 2.5);
 }
 
-export function createTraffic(practiceStop) {
+export function createTraffic(practiceStop, practiceLane, busLead = true) {
   const trams = [practiceStop ?? tramStops[0], tramStops.at(-1)].map((stop, index) => {
     const distance = stop.trackAt;
     return { ...tram, ...trafficPose(tramRoute, distance, 1, tram.lane), id: `traffic-tram-${index}`,
       route: tramRoute, direction: 1, distance, speed: 0, cruise: 8.6, brake: true,
       nextStop: tramStops.indexOf(stop), atStop: stop.id, stopTime: 0 };
   });
+  const buses = busLanes.map((busLane, index) => {
+    const { route, routeApproach, routeDirection: direction } = busLane;
+    const practice = busLane === practiceLane;
+    const offset = practice ? busLead ? 7 : -61 : -10 - index * 36;
+    const actor = { id: `traffic-bus-${index}`, model: 'bus', color: 0xb67955, route, direction, busLane,
+      distance: wrap(routeApproach + direction * offset, route.length), lane: 1.83,
+      speed: 7.3, cruise: 8.6, brake: false, length: 11.8, width: 2.51 };
+    return { ...actor, ...routePose(actor, actor.distance) };
+  });
+  const serviceVehicles = [...trams, ...buses];
   const actors = [];
   const cityRoutes = Array.from({ length: 24 }, (_, index) => trafficRoutes[index % urbanTrafficRouteCount]);
   const expansionRoutes = trafficRoutes.slice(urbanTrafficRouteCount)
@@ -56,7 +67,7 @@ export function createTraffic(practiceStop) {
     let pose = trafficPose(route, distance, direction, lane);
     const entries = routeJunctions.get(route) ?? [];
     while (entries.some((entry) => Math.abs(junctionDistance({ route, direction, distance }, entry)) <= entry.clearance)
-      || [...actors, ...trams].some((actor) => footprintsOverlap(footprint(pose, 0.45), footprint(actor)))) {
+      || [...actors, ...serviceVehicles].some((actor) => footprintsOverlap(footprint(pose, 0.45), footprint(actor)))) {
       distance = wrap(distance + 7.3, route.length);
       pose = trafficPose(route, distance, direction, lane);
     }
@@ -65,7 +76,7 @@ export function createTraffic(practiceStop) {
       brake: false, ...pose,
     });
   }
-  return [...actors, ...trams];
+  return [...actors, ...serviceVehicles];
 }
 
 function follow(actor, others) {
@@ -86,7 +97,8 @@ function follow(actor, others) {
 }
 
 function routePose(actor, distance, weight = actor.merge?.weight ?? 0) {
-  const pose = trafficPose(actor.route, distance, actor.direction, actor.lane);
+  const laneOffset = actor.busLane ? busRouteOffset(actor.busLane, distance) : 0;
+  const pose = trafficPose(actor.route, distance, actor.direction, actor.lane + laneOffset);
   if (weight) {
     pose.x += actor.merge.x * weight;
     pose.z += actor.merge.z * weight;

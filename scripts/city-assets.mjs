@@ -11,6 +11,7 @@ import { controlledJunctions, junctionTemplate } from '../game/junction-control.
 import { siteApproaches, siteTypes } from '../game/road-sites.mjs';
 import { trafficPose } from '../game/traffic.mjs';
 import { markingStrip, roadMarkings } from '../game/road-markings.mjs';
+import { busLaneCenter, busLanes } from '../game/bus-lanes.mjs';
 import { buildRoadPolygons } from '../server/road-geometry.mjs';
 
 const roadPolygons = buildRoadPolygons();
@@ -731,6 +732,7 @@ export function buildCity(scene) {
     }
   });
   roadway(city, random);
+  busLaneEquipment(city);
   tramway(city);
   decorateRoundabout(city, roundaboutOrigin);
   const { props, lamps, importedBuildings } = cityDressing(random);
@@ -845,6 +847,19 @@ function signMap(kind, limit) {
       } else {
         ctx.fillRect(72, 112, 53, 16); ctx.fillRect(100, 91, 20, 25); ctx.fillRect(75, 102, 9, 14);
         for (const x of [82, 105, 119]) { ctx.beginPath(); ctx.arc(x, 132, 6, 0, Math.PI * 2); ctx.fill(); }
+      }
+    } else if (kind === 'bus-lane') {
+      ctx.fillStyle = '#f8f6ee'; ctx.fillRect(2, 2, 188, 188);
+      ctx.fillStyle = '#245993'; ctx.fillRect(7, 7, 178, 178);
+      ctx.fillStyle = '#f8f6ee';
+      ctx.beginPath(); ctx.moveTo(96, 20); ctx.lineTo(67, 55); ctx.lineTo(87, 55); ctx.lineTo(87, 83);
+      ctx.lineTo(105, 83); ctx.lineTo(105, 55); ctx.lineTo(125, 55); ctx.closePath(); ctx.fill();
+      ctx.fillRect(36, 97, 119, 49);
+      for (const x of [57, 134]) roundBusWheel(x, 148);
+      ctx.fillStyle = '#245993';
+      for (const x of [43, 69, 95, 121]) ctx.fillRect(x, 105, 22, 18);
+      function roundBusWheel(x, y) {
+        ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2); ctx.fill();
       }
     } else if (kind === 'bus-stop' || kind === 'tram-stop') {
       ctx.fillStyle = '#f8f6ee'; ctx.fillRect(21, 6, 150, 180);
@@ -994,7 +1009,7 @@ function roadSign(parent, origin, side, along, kind, limit, plate = null) {
     backing.closePath();
   } else if (kind === 'rail-gated' || kind === 'rail-open') {
     backing.moveTo(0, 0.438); backing.lineTo(0.468, -0.354); backing.lineTo(-0.468, -0.354); backing.closePath();
-  } else if (kind === 'crossing' || kind.endsWith('-stop') || kind.startsWith('residential')) {
+  } else if (kind === 'crossing' || kind === 'bus-lane' || kind.endsWith('-stop') || kind.startsWith('residential')) {
     const h = kind.startsWith('residential') ? 0.382 : 0.467;
     const w = kind.endsWith('-stop') ? 0.4 : 0.467;
     backing.moveTo(-w, -h);
@@ -1174,6 +1189,20 @@ function tramway(parent) {
       const point = (index) => project(origin, nearRail + (curb - nearRail) * index / segments,
         edge + (index % 2 ? Math.sign(edge) * 0.26 : 0));
       for (let i = 0; i < segments; i++) segment(parent, point(i), point(i + 1), 0.14, 0.004, roadHeight + 0.013, 0xebbd48);
+    }
+  }
+}
+
+function busLaneEquipment(parent) {
+  for (const { origin, street, start } of busLanes) {
+    roadSign(parent, origin, street.half + 0.82, start, 'bus-lane');
+    for (const at of [start + 8, start + 31]) {
+      const peak = project(origin, busLaneCenter, at + 1.6);
+      for (const side of [-0.77, 0.77]) {
+        segment(parent, project(origin, busLaneCenter + side, at - 1.6), peak, 0.22, 0.004, roadHeight + 0.015, 0xe4e0d3);
+      }
+      segment(parent, project(origin, busLaneCenter - 0.46, at - 0.42), project(origin, busLaneCenter + 0.46, at - 0.42),
+        0.21, 0.004, roadHeight + 0.016, 0xe4e0d3);
     }
   }
 }

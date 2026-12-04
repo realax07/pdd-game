@@ -4,6 +4,7 @@ import { parcelIndex } from '../game/parcels.mjs';
 import { project } from '../game/simulation.mjs';
 
 import { roadSites, siteClearance } from '../game/road-sites.mjs';
+import { busLanes } from '../game/bus-lanes.mjs';
 
 const houses = ['HouseA', 'HouseC', 'HouseF', 'HouseH', 'HouseN'];
 const trees = ['BirchNarrow', 'BirchBroad', 'MapleRound', 'MapleBranching'];
@@ -28,7 +29,9 @@ export function cityDressing(random) {
   const reserved = parcelIndex();
   for (const plot of [...blocks, ...landmarks, ...parks]) reserved.add(plot, 0.75);
   const installations = parcelIndex();
-  for (const plot of roadSites.flatMap(siteClearance)) {
+  const busSigns = busLanes.map(({ origin, street, start }) => ({ ...project(origin, street.half + 0.82, start),
+    yaw: origin.yaw, width: 1.4, depth: 1.5 }));
+  for (const plot of [...roadSites.flatMap(siteClearance), ...busSigns]) {
     reserved.add(plot, 1);
     installations.add(plot, 1);
   }

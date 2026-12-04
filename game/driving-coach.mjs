@@ -3,6 +3,7 @@ import { roadMarkings } from './road-markings.mjs';
 import { followingGap } from './safety-rules.mjs';
 import { roadSites, siteApproaches } from './road-sites.mjs';
 import { createJunctionObserver } from './junction-control.mjs';
+import { createBusLaneObserver } from './bus-lanes.mjs';
 import { measure } from './simulation.mjs';
 
 const centerMarkings = Map.groupBy(roadMarkings.filter(({ type, offset }) => type === 'center' && offset >= 0), ({ street }) => street);
@@ -24,9 +25,16 @@ const junctionPrompts = {
 };
 const gapPrompt = { code: 'distance', text: 'Увеличьте дистанцию до автомобиля впереди.', rules: 'ПДД 9.10' };
 const lightsPrompt = { code: 'lights', text: 'Включите ближний свет.', rules: 'ПДД 19.5' };
+const busLanePrompts = {
+  solid: { id: 'drive-bus-lane', code: 'bus-lane', text: 'Выделенная полоса. Для поворота перестройтесь через прерывистую.', rules: 'ПДД 18.2' },
+  through: { id: 'drive-bus-lane-through', code: 'bus-lane-through', text: 'Для проезда прямо оставайтесь в общей полосе.', rules: 'ПДД 18.2' },
+  traffic: { id: 'drive-bus-lane-yield', code: 'bus-lane-yield', text: 'При перестроении уступите автобусу в выделенной полосе.', rules: 'ПДД 8.4' },
+  'turn-lane': { id: 'drive-bus-lane-turn', code: 'bus-lane-turn', text: 'Перед правым поворотом перестройтесь через прерывистую.', rules: 'ПДД 18.2' },
+};
 
 export function createDrivingCoach(observe = () => {}, signalAt) {
   const observeJunction = createJunctionObserver(signalAt);
+  const observeBusLane = createBusLaneObserver();
   let previous;
   let previousPaint;
   let armed = false;
@@ -106,6 +114,10 @@ export function createDrivingCoach(observe = () => {}, signalAt) {
 
     const junctionError = observeJunction(car, vehicles, dt, seconds, gradedApproach);
     if (junctionError) emit(junctionError, junctionPrompts[junctionError]);
+    for (const error of observeBusLane(car, vehicles, dt)) {
+      const prompt = busLanePrompts[error];
+      emit(prompt.id, prompt);
+    }
 
     if (!next && car.surface === 'road' && car.speed >= 3.2) {
       const sin = Math.sin(car.yaw);
