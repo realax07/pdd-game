@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { getScenario } from '../game/catalog.mjs';
 import { busLaneStation, busLanes, createBusLaneObserver } from '../game/bus-lanes.mjs';
-import { obstructionAt, residentialZones, surfaceAt } from '../game/district.mjs';
+import { courtyardExits, obstructionAt, residentialZones, surfaceAt } from '../game/district.mjs';
 import { createDrivingCoach } from '../game/driving-coach.mjs';
 import { createEventPlanner } from '../game/free-events.mjs';
 import { roadMarkings } from '../game/road-markings.mjs';
-import { freeEvents, roadSites, siteApproaches, siteTypes, supportsFreeEvent } from '../game/road-sites.mjs';
+import { freeEvents, roadSites, siteApproaches, siteClearance, siteTypes, supportsFreeEvent } from '../game/road-sites.mjs';
 import { episodeActor, makeEpisode, project, railState, startCar, tickEpisode } from '../game/simulation.mjs';
 import { createTraffic } from '../game/traffic.mjs';
 import { footprint, footprintsOverlap } from '../game/vehicle-collision.mjs';
@@ -17,17 +17,17 @@ const roadCar = (origin, side, along, speed = 5) => ({ ...startCar(origin), ...p
 test('три жилые зоны имеют проезжаемые въезды и постоянные знаки на границе ограничения', () => {
   assert.equal(residentialZones.length, 3);
   for (const zone of residentialZones) {
-    const { origin, access, signLine } = zone;
+    const { origin, access, boundary } = zone;
     for (const side of [-1, 1]) {
-      const sign = project(origin, side * (access.half + 0.8), signLine);
+      const sign = project(origin, side * (access.half + 0.8), boundary);
       assert.equal(surfaceAt(sign).type, 'sidewalk');
       assert.equal(obstructionAt(sign, 0.6), null);
       for (const along of [-61, -45, -19, -10, -5, 0]) {
         assert.equal(surfaceAt(project(origin, side * 1.75, along)).type, 'road');
       }
     }
-    assert.ok(insideResidentialZone(zone, project(origin, 1.8, signLine - 0.05)));
-    assert.ok(!insideResidentialZone(zone, project(origin, 1.8, signLine + 0.05)));
+    assert.ok(insideResidentialZone(zone, project(origin, 1.8, boundary - 0.05)));
+    assert.ok(!insideResidentialZone(zone, project(origin, 1.8, boundary + 0.05)));
     assert.ok(supportsFreeEvent('residential-exit', origin));
     const car = roadCar(origin, 1.8, -42);
     assert.equal(createEventPlanner(() => 0)(car, 48, {}, [])?.site, zone);
@@ -38,11 +38,11 @@ test('три жилые зоны имеют проезжаемые въезды 
 
 test('в свободной езде превышение скорости и непредоставление приоритета фиксируются один раз за проезд', () => {
   for (const zone of residentialZones) {
-    const { origin, roadLine, signLine } = zone;
+    const { origin, roadLine, boundary } = zone;
     const records = [];
     const coach = createDrivingCoach((id) => records.push(id));
     const other = { ...roadCar(origin, -9, roadLine + 1.9, 6), yaw: origin.yaw - Math.PI / 2 };
-    coach(roadCar(origin, 1.8, signLine + 0.1, 10), [other], 0.1);
+    coach(roadCar(origin, 1.8, boundary + 0.1, 10), [other], 0.1);
     assert.deepEqual(records, []);
     coach(roadCar(origin, 1.8, -34, 8), [other], 0.1);
     coach(roadCar(origin, 1.8, -31, 7), [other], 0.1);
@@ -54,6 +54,38 @@ test('в свободной езде превышение скорости и н
     observe(roadCar(origin, 1.8, -27), []);
     observe(roadCar(origin, 1.8, roadLine - 4), []);
     assert.deepEqual(observe(roadCar(origin, 1.8, roadLine - 1.5), [{ ...other, ...project(origin, 15, roadLine + 1.9) }]), []);
+  }
+});
+
+test('дворы без знаков остаются проезжаемыми и требуют уступать без учебного эпизода', () => {
+  assert.equal(courtyardExits.length, 3);
+  for (const zone of courtyardExits) {
+    const { origin, boundary, roadLine, walkLine } = zone;
+    assert.deepEqual(siteClearance(zone), []);
+    for (const along of [-60, -44, -30, -15, walkLine, 0]) {
+      for (const side of [-1.6, 1.6]) {
+        const point = project(origin, side, along);
+        assert.equal(surfaceAt(point).type, 'road');
+        assert.equal(obstructionAt(point, 0.85), null);
+      }
+    }
+    const approaching = roadCar(origin, 1.6, -42);
+    assert.ok(supportsFreeEvent('courtyard-exit-drive', origin));
+    assert.equal(createEventPlanner(() => 0.6)(approaching, 48, {}, []), null);
+    assert.equal(createEventPlanner(() => 0.6)(approaching, 48, { 'courtyard-exit-drive': 'failed' }, [])?.site, zone);
+
+    const records = [];
+    const coach = createDrivingCoach((id) => records.push(id));
+    const other = { ...roadCar(origin, -9, roadLine + 1.9, 6), yaw: origin.yaw - Math.PI / 2 };
+    const walker = { ...roadCar(origin, 1.6, walkLine, 0), kind: 'pedestrian' };
+    coach(roadCar(origin, 1.6, boundary + 0.1, 8), [], 0.1);
+    assert.deepEqual(records, []);
+    coach(roadCar(origin, 1.6, -33, 8), [], 0.1);
+    coach(roadCar(origin, 1.6, -30, 8), [], 0.1);
+    coach(roadCar(origin, 1.6, walkLine - 2.6, 4), [walker], 0.1);
+    coach(roadCar(origin, 1.6, roadLine - 1.5, 4), [other], 0.1);
+    coach(roadCar(origin, 1.6, roadLine, 4), [other], 0.1);
+    assert.deepEqual(records, ['drive-courtyard-speed', 'drive-courtyard-walker', 'drive-courtyard-yield']);
   }
 });
 
@@ -143,7 +175,7 @@ test('оборудование закреплено в координатах к
   for (const id of freeEvents) assert.ok(getScenario(id));
   for (const site of roadSites) {
     for (const { origin } of siteApproaches(site)) {
-      if (!site.approaches && site.kind !== 'residentialExit') {
+      if (!site.approaches && !site.access) {
         const curb = site.kind === 'tramStop' ? site.street.half + 1.05 : 8.35;
         for (const side of [-curb, curb]) assert.equal(surfaceAt(project(origin, side, 0)).type, 'sidewalk', site.id);
       }

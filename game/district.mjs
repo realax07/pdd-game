@@ -262,18 +262,25 @@ export function plotIsClear(plot, roadMargin = 3.1) {
   return parcelSamples(plot).every((p) => withinDistrict(p) && roadDistance(p) > roadMargin && riverDistance(p) > 2.4);
 }
 
+function residentialAccess([id, along, side], signed) {
+  const street = streetById.get(id);
+  const mouth = alongPath(street, along);
+  const yaw = mouth.yaw + side * Math.PI / 2;
+  const origin = { ...mouth, yaw };
+  const turnaround = { x: mouth.x - Math.sin(yaw) * 58, z: mouth.z - Math.cos(yaw) * 58, radius: signed ? 7.6 : 6.4 };
+  const access = { id: `courtyard-access:${id}`, residential: true, half: signed ? 3.7 : 2.9, ...makePath([turnaround, mouth]) };
+  const kind = signed ? 'residentialExit' : 'courtyardExit';
+  return { id: `${kind}:${id}`, kind, street, along, origin, access, turnaround,
+    boundary: -street.half - (signed ? 4.65 : sidewalkWidth),
+    roadLine: -street.half, walkLine: -street.half - 1.22 };
+}
+
 export const residentialZones = [['garden-west-south', 57, 1], ['altufevskoe', 262, 1], ['leninsky', 229, -1]]
-  .map(([id, along, side]) => {
-    const street = streetById.get(id);
-    const mouth = alongPath(street, along);
-    const yaw = mouth.yaw + side * Math.PI / 2;
-    const origin = { ...mouth, yaw };
-    const turnaround = { x: mouth.x - Math.sin(yaw) * 58, z: mouth.z - Math.cos(yaw) * 58, radius: 7.6 };
-    const access = { id: `courtyard-access:${id}`, residential: true, half: 3.7, ...makePath([turnaround, mouth]) };
-    return { id: `residentialExit:${id}`, kind: 'residentialExit', street, along, origin, access, turnaround,
-      signLine: -street.half - 4.65, roadLine: -street.half, walkLine: -street.half - 1.22 };
-  });
-for (const { access, turnaround } of residentialZones) {
+  .map((placement) => residentialAccess(placement, true));
+export const courtyardExits = [['garden-west-north', 180, -1], ['dmitrovskoe', 100, 1], ['varshavskoe', 250, 1]]
+  .map((placement) => residentialAccess(placement, false));
+export const residentialAccesses = [...residentialZones, ...courtyardExits];
+for (const { access, turnaround } of residentialAccesses) {
   indexStreet(access);
   const { x, z, radius } = turnaround;
   const reach = radius + vergeSearch;
@@ -380,7 +387,7 @@ function buildDistrictBlocks() {
   let seed = 64189;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
   const result = [];
-  const homes = residentialZones.flatMap(({ origin }) => [[-13, -25], [13, -31], [-14, -47], [15, -52]].map(([side, along], index) => ({
+  const homes = residentialAccesses.flatMap(({ origin }) => [[-13, -25], [13, -31], [-14, -47], [15, -52]].map(([side, along], index) => ({
     x: origin.x - side * Math.cos(origin.yaw) + along * Math.sin(origin.yaw),
     z: origin.z + side * Math.sin(origin.yaw) + along * Math.cos(origin.yaw),
     width: 10.5, depth: 9.5, height: index % 2 ? 6.2 : 5.3, type: 'house', yaw: origin.yaw + Math.PI / 2,

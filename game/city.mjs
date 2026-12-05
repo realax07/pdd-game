@@ -11,7 +11,7 @@ import { roadSites, siteApproaches } from './road-sites.mjs';
 
 const tyreRadius = new Map(vehicles.map(({ model, tyreRadius }) => [model, tyreRadius]));
 const permanentMarkers = roadSites.flatMap((site) => {
-  if (site.kind === 'tramStop' || site.kind === 'residentialExit') return [];
+  if (site.kind === 'tramStop' || site.access) return [];
   if (site.approaches) {
     const equipment = site.approaches.map((approach) => ({ ...approach.lineOrigin, key: approach.id,
       template: junctionTemplate(approach), state: {}, site, axis: approach.axis, street: approach.street.id }));
@@ -210,7 +210,7 @@ export async function createWorld(canvas, citySignal = junctionSignal) {
     prepareScenery(episode, time);
     const actor = episode && episodeActor(episode);
     const boarding = episode?.shown && episode.scenario.id === 'tram-boarding' ? tramBoarding(episode) : null;
-    const atDriveway = episode?.site?.kind === 'residentialExit' && actor?.kind === 'person' && Math.abs(actor.side) < episode.site.access.half + 0.7;
+    const atDriveway = episode?.site?.access && actor?.kind === 'person' && Math.abs(actor.side) < episode.site.access.half + 0.7;
     pedestrianObstacle = boarding?.inRoad || atDriveway ? { ...project(episode.origin, actor.side, actor.along), id: 'walking-actor',
       kind: 'pedestrian', yaw: actor.yaw, length: 0.43, width: 0.43, speed: 0 } : null;
     if (!practice && player && staticVehicle && staticVehicle.id !== episode?.id

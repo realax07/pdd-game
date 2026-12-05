@@ -1,5 +1,5 @@
 import polygonClipping from 'polygon-clipping';
-import { junctions, residentialZones, roundaboutOrigin, sidewalkWidth, streets } from '../game/district.mjs';
+import { junctions, residentialAccesses, roundaboutOrigin, sidewalkWidth, streets } from '../game/district.mjs';
 import { roundaboutLayout } from '../game/priority-driving.mjs';
 
 const snap = (value) => Math.round(value * 1000) / 1000;
@@ -54,7 +54,7 @@ function roundInnerCorners(ring) {
 function districtOutline(extraWidth) {
   const corridors = streets.map((street) => bufferStreet(street, street.half + extraWidth));
   const intersections = junctions.map((junction) => disk(junction, junction.radius + extraWidth));
-  for (const { access, turnaround } of residentialZones) {
+  for (const { access, turnaround } of residentialAccesses) {
     corridors.push(bufferStreet(access, access.half + extraWidth));
     intersections.push(disk(turnaround, turnaround.radius + extraWidth));
   }

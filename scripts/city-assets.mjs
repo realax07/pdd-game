@@ -734,9 +734,9 @@ export function buildCity(scene) {
   roadway(city, random);
   busLaneEquipment(city);
   tramway(city);
-  for (const { origin, access, signLine } of residentialZones) {
-    roadSign(city, origin, access.half + 0.8, signLine, 'residential-end');
-    roadSign(city, { ...origin, yaw: origin.yaw + Math.PI }, access.half + 0.8, -signLine, 'residential');
+  for (const { origin, access, boundary } of residentialZones) {
+    roadSign(city, origin, access.half + 0.8, boundary, 'residential-end');
+    roadSign(city, { ...origin, yaw: origin.yaw + Math.PI }, access.half + 0.8, -boundary, 'residential');
   }
   decorateRoundabout(city, roundaboutOrigin);
   const { props, lamps, importedBuildings } = cityDressing(random);

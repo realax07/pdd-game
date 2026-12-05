@@ -36,6 +36,9 @@ const residentialPrompts = {
   speed: { id: 'drive-residential-speed', code: 'residential-speed', text: 'В жилой зоне действует ограничение 20 км/ч.', rules: 'ПДД 10.2' },
   vehicle: { id: 'drive-residential-exit', code: 'residential-exit', text: 'При выезде из жилой зоны уступите транспорту на улице.', rules: 'ПДД 17.3' },
   pedestrian: { id: 'drive-residential-walker', code: 'residential-walker', text: 'На выезде уступите пешеходу.', rules: 'ПДД 17.3' },
+  'courtyard-speed': { id: 'drive-courtyard-speed', code: 'courtyard-speed', text: 'Во дворе действует ограничение 20 км/ч.', rules: 'ПДД 10.2 и 17.4' },
+  'courtyard-vehicle': { id: 'drive-courtyard-yield', code: 'courtyard-yield', text: 'На выезде из двора уступите транспорту на улице.', rules: 'ПДД 8.3 и 17.4' },
+  'courtyard-pedestrian': { id: 'drive-courtyard-walker', code: 'courtyard-walker', text: 'На выезде из двора уступите пешеходу.', rules: 'ПДД 8.3 и 17.4' },
 };
 
 export function createDrivingCoach(observe = () => {}, signalAt) {

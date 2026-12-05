@@ -1,5 +1,5 @@
 import { getScenario, variantOf } from './catalog.mjs';
-import { alongPath, junctions, residentialZones, streets, obstructionAt, roundaboutOrigin, start, surfaceAt, trainingStreet, tramStops } from './district.mjs';
+import { alongPath, courtyardExits, junctions, residentialZones, streets, obstructionAt, roundaboutOrigin, start, surfaceAt, trainingStreet, tramStops } from './district.mjs';
 import { evaluateAdvanced } from './advanced-driving.mjs';
 import { busActor, circleActor, finishingGreenAt, progressPriority } from './priority-driving.mjs';
 import { footprint, footprintsOverlap, movingFootprintsOverlap } from './vehicle-collision.mjs';
@@ -152,6 +152,7 @@ export function trainingOrigin(id) {
   if (id === 'flashing-stop') return flashingStopPractice().approach.origin;
   if (id === 'tram-boarding') return tramStops[0].origin;
   if (id === 'residential-exit') return residentialZones[0].origin;
+  if (id === 'courtyard-exit-drive') return courtyardExits[0].origin;
   if (id === 'bus-lane-turn') return busLanes[0].origin;
   if (['rail-crossing', 'unbarred-rail', 'rail-queue'].includes(id)) {
     const freight = streets.find(({ id }) => id === 'freight-avenue');
@@ -174,6 +175,7 @@ export function makeEpisode({ id, scenarioId, origin, seed, site, direction, roa
   }
   if (!site && scenarioId === 'tram-boarding') site = tramStops[0];
   if (!site && scenarioId === 'residential-exit') site = residentialZones[0];
+  if (!site && scenarioId === 'courtyard-exit-drive') site = courtyardExits[0];
   const busLane = scenarioId === 'bus-lane-turn' ? busLanes[0] : null;
   if (busLane) {
     site = controlledJunctions.find(({ node }) => node === busLane.node);
@@ -215,6 +217,7 @@ export function episodeActor(episode, t = episode.actorSeconds ?? episode.second
   const move = Math.max(0, t - 0.45) * episode.variant.otherSpeed;
   switch (id) {
     case 'residential-exit':
+    case 'courtyard-exit-drive':
       return episode.shown ? residentialActor(episode, episode.variant.residentialWalker ? episode.pedestrianTime ?? 0 : t) : null;
     case 'emergency-stop':
       return { side: 1.8, along: barrierAt, yaw: episode.origin.yaw, kind: 'barrier', speed: 0, width: 2.4, length: 0.9 };
@@ -342,7 +345,8 @@ export function tickEpisode(episode, car, dt, traffic, activeSignal) {
     const signal = episode.free ? activeSignal : 'flashing-yellow';
     return tickFlashingJunction(episode, car, traffic ?? [], dt, signal, along, side);
   }
-  const startOfExercise = ['emergency-stop', 'residential-exit'].includes(scenario.id) ? -45 : episode.free ? -40 : -26;
+  const residential = episode.site?.access;
+  const startOfExercise = residential || scenario.id === 'emergency-stop' ? -45 : episode.free ? -40 : -26;
   if (!episode.shown && (!episode.free || Math.cos(origin.yaw - car.yaw) > 0.9) && along >= startOfExercise && along < 0 && side > 0 && side < 7.5) {
     if (scenario.id === 'tram-boarding' && (along + (car.length ?? 4.4) / 2 >= tramStopZone.start
       || traffic && !traffic.some((actor) => actor.atStop === episode.site.id))) return episodeResult(episode, 'aborted');
@@ -367,7 +371,7 @@ export function tickEpisode(episode, car, dt, traffic, activeSignal) {
       > Math.max(0, controlledCrossingLine - along - (car.length ?? 4.4) / 2) + 0.15;
   }
   episode.seconds += dt;
-  if (scenario.id === 'residential-exit' && variant.residentialWalker) {
+  if (residential && variant.residentialWalker) {
     const time = (episode.pedestrianTime ?? 0) + dt;
     const walker = residentialActor(episode, time);
     const pedestrian = { ...project(origin, walker.side, walker.along), length: 0.45, width: 0.45, yaw: walker.yaw };
@@ -407,7 +411,8 @@ export function tickEpisode(episode, car, dt, traffic, activeSignal) {
   const finish = (outcome = 'passed') => episodeResult(episode, outcome);
 
   switch (scenario.id) {
-    case 'residential-exit': {
+    case 'residential-exit':
+    case 'courtyard-exit-drive': {
       const progress = episode.residentialProgress ??= {};
       const participants = [...(traffic ?? [])];
       if (actor.kind === 'person' && !participants.some(({ kind }) => kind === 'pedestrian')) {

@@ -60,6 +60,18 @@ export const observations = Object.fromEntries([
     rules: ['17.3'], reason: 'Автомобиль пересёк путь пешехода, проходившего у выезда из жилой зоны.',
   },
   {
+    id: 'drive-courtyard-speed', title: 'Превышение скорости во дворе', outcome: 'failed', practice: 'courtyard-exit-drive',
+    rules: ['10.2', '17.4'], reason: 'Автомобиль ехал по дворовому проезду быстрее 20 км/ч.',
+  },
+  {
+    id: 'drive-courtyard-yield', title: 'Помеха транспорту при выезде из двора', outcome: 'failed', practice: 'courtyard-exit-drive',
+    rules: ['8.3', '17.3', '17.4'], reason: 'При выезде из двора автомобиль заставил бы транспорт на улице изменить движение.',
+  },
+  {
+    id: 'drive-courtyard-walker', title: 'Помеха пешеходу при выезде из двора', outcome: 'failed', practice: 'courtyard-exit-drive',
+    rules: ['8.3', '17.3', '17.4'], reason: 'Автомобиль пересёк путь пешехода, проходившего у выезда из двора.',
+  },
+  {
     id: 'drive-unlit', title: 'Движение днём без света', outcome: 'failed', practice: 'running-lights',
     rules: ['19.5'], reason: 'Вы ехали с выключенным ближним светом. Днём автомобиль обозначают ближним светом или дневными ходовыми огнями.',
   },

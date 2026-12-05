@@ -1,9 +1,9 @@
-import { residentialZones } from './district.mjs';
+import { residentialAccesses } from './district.mjs';
 import { measure, project } from './simulation.mjs';
 
 export function insideResidentialZone(zone, pose) {
   const { along, side } = measure(zone.origin, pose);
-  if (along > zone.signLine) return false;
+  if (along > zone.boundary) return false;
   return along >= -zone.access.length && Math.abs(side) <= zone.access.half
     || Math.hypot(pose.x - zone.turnaround.x, pose.z - zone.turnaround.z) <= zone.turnaround.radius;
 }
@@ -67,7 +67,7 @@ export function createResidentialObserver() {
   let lastInside;
   let progress;
   return (car, vehicles, gradedZone) => {
-    const inside = residentialZones.find((candidate) => insideResidentialZone(candidate, car));
+    const inside = residentialAccesses.find((candidate) => insideResidentialZone(candidate, car));
     if (inside && (zone !== inside || lastInside !== inside)) {
       zone = inside;
       progress = {};
@@ -80,6 +80,7 @@ export function createResidentialObserver() {
       return [];
     }
     const errors = checkResidentialDriving(progress, zone, car, vehicles);
-    return zone === gradedZone ? [] : errors;
+    if (zone === gradedZone) return [];
+    return zone.kind === 'courtyardExit' ? errors.map((error) => `courtyard-${error}`) : errors;
   };
 }

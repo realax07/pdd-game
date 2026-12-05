@@ -238,7 +238,7 @@ function drawCityMap(ctx, car, episode) {
   for (const { kind, origin } of roadSites) {
     const x = mapX(origin.x), y = mapY(origin.z);
     ctx.fillStyle = kind.endsWith('Junction') ? '#f6c577' : kind.endsWith('Rail') ? '#ff8e86' : kind.endsWith('Stop') ? '#85c5ef'
-      : kind === 'speedZone' ? '#d9afed' : kind === 'residentialExit' ? '#bde3a1' : '#f1f0df';
+      : kind === 'speedZone' ? '#d9afed' : ['residentialExit', 'courtyardExit'].includes(kind) ? '#bde3a1' : '#f1f0df';
     const size = kind.endsWith('Junction') ? 2 : 3;
     ctx.fillRect(x - size / 2, y - size / 2, size, size);
   }
@@ -705,7 +705,7 @@ export async function mount(root, account, token) {
 
   function cityMap() {
     openDialog('map', `<h2>Москва в миниатюре</h2><canvas class="city-overview" width="600" height="480" aria-label="Дороги, река, ориентиры и положение машины"></canvas>
-      <p class="map-legend"><span>Переходы</span><span>Переезды</span><span>Остановки</span><span>Ограничения скорости</span><span>Перекрёстки</span><span>Жилые зоны</span></p>
+      <p class="map-legend"><span>Переходы</span><span>Переезды</span><span>Остановки</span><span>Ограничения скорости</span><span>Перекрёстки</span><span>Жилые зоны и дворы</span></p>
       <ol class="landmark-list">${landmarks.map(({ title }) => `<li>${title}</li>`).join('')}</ol>
       <div class="dialog-actions">${primary('resume', 'К поездке')}</div>`);
     drawCityMap(elements.dialog.querySelector('canvas').getContext('2d'), car, episode);
@@ -805,7 +805,7 @@ export async function mount(root, account, token) {
         else if (current.junctionExercise && current.shown !== shown) updateTask();
       }
       const gradedApproach = current?.shown ? current.junctionExercise : undefined;
-      const gradedZone = current?.shown && current.site?.kind === 'residentialExit' ? current.site : undefined;
+      const gradedZone = current?.shown && current.site?.access ? current.site : undefined;
       const warning = dt > 0 && (drive.mode === 'free_drive' || practice?.scenarioId === 'lane')
         ? coach(car, vehicles, dt, driveSeconds, { gradedApproach, gradedZone }) : null;
       if (warning !== lastWarning) {
