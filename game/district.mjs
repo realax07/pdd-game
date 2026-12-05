@@ -262,26 +262,76 @@ export function plotIsClear(plot, roadMargin = 3.1) {
   return parcelSamples(plot).every((p) => withinDistrict(p) && roadDistance(p) > roadMargin && riverDistance(p) > 2.4);
 }
 
-function residentialAccess([id, along, side], signed) {
+function residentialGate([id, along, side], signed, routeId) {
   const street = streetById.get(id);
   const mouth = alongPath(street, along);
   const yaw = mouth.yaw + side * Math.PI / 2;
-  const origin = { ...mouth, yaw };
-  const turnaround = { x: mouth.x - Math.sin(yaw) * 58, z: mouth.z - Math.cos(yaw) * 58, radius: signed ? 7.6 : 6.4 };
-  const access = { id: `courtyard-access:${id}`, residential: true, half: signed ? 3.7 : 2.9, ...makePath([turnaround, mouth]) };
   const kind = signed ? 'residentialExit' : 'courtyardExit';
-  return { id: `${kind}:${id}`, kind, street, along, origin, access, turnaround,
+  return { id: `${kind}:${id}${routeId ? `:${routeId}` : ''}`, kind, street, along, origin: { ...mouth, yaw },
+    streetDirection: side,
     boundary: -street.half - (signed ? 4.65 : sidewalkWidth),
     roadLine: -street.half, walkLine: -street.half - 1.22 };
+}
+
+function offsetFrom({ x, z, yaw }, side, along) {
+  return { x: x - side * Math.cos(yaw) + along * Math.sin(yaw), z: z + side * Math.sin(yaw) + along * Math.cos(yaw) };
+}
+
+function residentialRoad(id, points, half) {
+  return { id, residential: true, half, ...makePath(points) };
+}
+
+function residentialAccess(placement, signed) {
+  const gate = residentialGate(placement, signed);
+  const turnaround = { ...offsetFrom(gate.origin, 0, -58), radius: signed ? 7.6 : 6.4 };
+  const access = residentialRoad(`courtyard-access:${gate.street.id}`, [turnaround, gate.origin], signed ? 3.7 : 2.9);
+  return { ...gate, access, turnaround };
 }
 
 export const residentialZones = [['garden-west-south', 57, 1], ['altufevskoe', 262, 1], ['leninsky', 229, -1]]
   .map((placement) => residentialAccess(placement, true));
 export const courtyardExits = [['garden-west-north', 180, -1], ['dmitrovskoe', 100, 1], ['varshavskoe', 250, 1]]
   .map((placement) => residentialAccess(placement, false));
-export const residentialAccesses = [...residentialZones, ...courtyardExits];
-for (const { access, turnaround } of residentialAccesses) {
-  indexStreet(access);
+
+function residentialRoute(id, signed, placements) {
+  const gates = placements.map((placement) => residentialGate(placement, signed, id));
+  const [a, b] = gates;
+  const [innerA, innerB] = gates.map(({ origin }) => offsetFrom(origin, 0, -32));
+  const road = residentialRoad(id, rounded([a.origin, innerA, innerB, b.origin], 8), 3.7);
+  const middle = road.spans.reduce((longest, span) => span.span > longest.span ? span : longest);
+  const parking = { ...offsetFrom(alongPath(road, middle.start + middle.span / 2), 4.85, 0),
+    yaw: middle.yaw, half: 1.75, depth: 13 };
+  const bay = residentialRoad(`${id}:bay`, [-1, 1].map((side) => offsetFrom(parking, 0, side * parking.depth / 2)), parking.half);
+  const approach = alongPath(a.street, a.along);
+  const destinationAlong = b.along + b.streetDirection * 24;
+  const departure = alongPath(b.street, destinationAlong);
+  const origin = { ...approach, yaw: approach.yaw + (a.streetDirection < 0 ? Math.PI : 0) };
+  const destination = { ...departure, yaw: departure.yaw + (b.streetDirection < 0 ? Math.PI : 0) };
+  const firstJunction = a.streetDirection > 0 ? a.street.length : 0;
+  const secondJunction = b.streetDirection < 0 ? b.street.length : 0;
+  const junction = nodes[a.streetDirection > 0 ? a.street.to : a.street.from];
+  const path = [
+    ...Array.from({ length: 16 }, (_, i) => alongPath(a.street, a.along + (firstJunction - a.along) * i / 15)),
+    ...Array.from({ length: 21 }, (_, i) => alongPath(b.street, secondJunction + (destinationAlong - secondJunction) * i / 20)),
+  ];
+  const route = { signed, road, bay, parking, gates, origin, destination, junction, path };
+  for (const gate of gates) {
+    gate.access = { half: road.half, length: 32 };
+    gate.route = route;
+  }
+  return route;
+}
+
+export const residentialRoutes = [
+  residentialRoute('east-center-court', true, [['east-center-radial', 88, -1], ['east-quay-south', 71.5, -1]]),
+  residentialRoute('northwest-court', false, [['garden-west-north', 88, -1], ['northwest-square-east', 75, 1]]),
+];
+
+const deadEndAccesses = [...residentialZones, ...courtyardExits];
+export const residentialAccesses = [...deadEndAccesses, ...residentialRoutes.flatMap(({ gates }) => gates)];
+export const residentialRoads = [...deadEndAccesses.map(({ access }) => access), ...residentialRoutes.flatMap(({ road, bay }) => [road, bay])];
+residentialRoads.forEach(indexStreet);
+for (const { turnaround } of deadEndAccesses) {
   const { x, z, radius } = turnaround;
   const reach = radius + vergeSearch;
   indexRoadEdge({ junction: turnaround }, x - reach, x + reach, z - reach, z + reach);

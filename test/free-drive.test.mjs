@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { getScenario } from '../game/catalog.mjs';
 import { busLaneStation, busLanes, createBusLaneObserver } from '../game/bus-lanes.mjs';
-import { courtyardExits, obstructionAt, residentialZones, surfaceAt } from '../game/district.mjs';
+import { alongPath, courtyardExits, obstructionAt, residentialRoutes, residentialZones, surfaceAt } from '../game/district.mjs';
 import { createDrivingCoach } from '../game/driving-coach.mjs';
 import { createEventPlanner } from '../game/free-events.mjs';
 import { roadMarkings } from '../game/road-markings.mjs';
 import { freeEvents, roadSites, siteApproaches, siteClearance, siteTypes, supportsFreeEvent } from '../game/road-sites.mjs';
-import { episodeActor, makeEpisode, project, railState, startCar, tickEpisode } from '../game/simulation.mjs';
+import { episodeActor, makeEpisode, project, railState, startCar, tickEpisode, trainingOrigin } from '../game/simulation.mjs';
 import { createTraffic } from '../game/traffic.mjs';
 import { footprint, footprintsOverlap } from '../game/vehicle-collision.mjs';
 import { createResidentialObserver, insideResidentialZone } from '../game/residential-driving.mjs';
@@ -87,6 +87,78 @@ test('дворы без знаков остаются проезжаемыми �
     coach(roadCar(origin, 1.6, roadLine, 4), [other], 0.1);
     assert.deepEqual(records, ['drive-courtyard-speed', 'drive-courtyard-walker', 'drive-courtyard-yield']);
   }
+});
+
+test('сквозной проезд в обе стороны записывается один раз, заезд на парковку и возврат через тот же выезд разрешены', () => {
+  for (const route of residentialRoutes) {
+    const [first, second] = route.gates;
+    assert.notEqual(first.street, second.street);
+    for (let distance = 0; distance < route.road.length; distance += 1.5) {
+      const point = alongPath(route.road, distance);
+      assert.equal(surfaceAt(point).type, 'road');
+      assert.equal(obstructionAt(point, 1.15), null);
+    }
+    assert.equal(surfaceAt(route.parking).type, 'road');
+    assert.equal(obstructionAt(route.parking, 1.15), null);
+    for (const gate of route.gates) {
+      const { half } = gate.access;
+      for (const side of [-half - 0.8, half + 0.8]) {
+        assert.equal(surfaceAt(project(gate.origin, side, gate.boundary)).type, 'sidewalk');
+      }
+      const id = route.signed ? 'residential-exit' : 'courtyard-exit-drive';
+      assert.equal(createEventPlanner(() => 0)(roadCar(gate.origin, 1.3, -21), 36, {}, [])?.id, id);
+    }
+
+    const expected = route.signed ? 'drive-residential-through' : 'drive-courtyard-through';
+    const center = alongPath(route.road, route.road.length / 2);
+    for (const [entrance, exit, parkedAt, through] of [
+      [first, second, null, true], [second, first, center, true], [first, second, route.parking, false], [first, first, null, false],
+    ]) {
+      const records = [];
+      const coach = createDrivingCoach((id) => records.push(id));
+      coach(roadCar(entrance.origin, -1.7, entrance.boundary + 1), [], 0.1);
+      coach(roadCar(entrance.origin, -1.7, entrance.boundary - 1), [], 0.1);
+      coach(roadCar(center, 0, 0, 7), [], 0.1);
+      coach(roadCar(center, 0, 1, 7), [], 0.1);
+      const speed = route.signed ? 'drive-residential-speed' : 'drive-courtyard-speed';
+      assert.equal(records.filter((id) => id === speed).length, 1);
+      if (parkedAt) {
+        for (let i = 0; i < 55; i++) coach(roadCar(parkedAt, 0, 0, 0), [], 0.1);
+      }
+      coach(roadCar(exit.origin, 1.7, exit.boundary - 1), [], 0.1);
+      assert.ok(!records.includes(expected));
+      coach(roadCar(exit.origin, 1.7, exit.boundary + 1), [], 0.1);
+      coach(roadCar(exit.origin, 1.7, exit.boundary + 2), [], 0.1);
+      assert.equal(records.filter((id) => id === expected).length, through ? 1 : 0);
+    }
+  }
+});
+
+test('маршрут мимо жилой зоны ведёт через общий перекрёсток и оценивает завершённый объезд', () => {
+  const scenarioId = 'residential-shortcut-drive';
+  const origin = trainingOrigin(scenarioId);
+  const attempt = () => makeEpisode({ id: 'shortcut', scenarioId, origin, seed: 1 });
+  const legal = attempt();
+  const { path, gates, destination } = legal.practiceRoute;
+  const [first, second] = gates;
+  const junction = first.street.from;
+  assert.equal(second.street.to, junction);
+  assert.deepEqual(path[15], alongPath(first.street, 0));
+  assert.deepEqual(path[16], alongPath(second.street, second.street.length));
+  assert.ok(Math.cos(destination.yaw - alongPath(second.street, second.along).yaw) < -0.85);
+  assert.equal(tickEpisode(legal, roadCar(origin, 5.25, -24), 0.1), null);
+  assert.equal(tickEpisode(legal, roadCar(origin, 5.25, 30), 0.1), null);
+  assert.equal(tickEpisode(legal, roadCar(destination, 4.1, 0), 0.1), null);
+  assert.equal(tickEpisode(legal, roadCar(path[15], 2.5, 0), 0.1), null);
+  assert.equal(tickEpisode(legal, roadCar(destination, -1.8, 0), 0.1), null);
+  assert.equal(tickEpisode(legal, roadCar(destination, 4.1, 0), 0.1).outcome, 'passed');
+
+  const illegal = attempt();
+  const drive = (gate, offset) => tickEpisode(illegal, roadCar(gate.origin, 1.4, gate.boundary + offset), 0.1);
+  assert.equal(drive(first, 1), null);
+  assert.equal(drive(first, -1), null);
+  assert.equal(drive(second, -1), null);
+  assert.deepEqual(drive(second, 1).violations, ['decision']);
 });
 
 test('выделенная полоса занимает только одну сторону улицы и имеет прерывистый участок у поворота', () => {

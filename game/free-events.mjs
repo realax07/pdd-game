@@ -19,7 +19,7 @@ export function createEventPlanner(random = Math.random) {
       if ((car.x - x) ** 2 + (car.z - z) ** 2 > 85 ** 2) visited.delete(id);
     }
     let street;
-    const nearby = approaches.filter(({ origin, half, flashingExercise, street: approachStreet, site }) => {
+    const nearby = approaches.filter(({ origin, half, range = [32, 48], flashingExercise, street: approachStreet, site }) => {
       if (flashingExercise) {
         if ((car.x - origin.x) ** 2 + (car.z - origin.z) ** 2 > 58 ** 2) return false;
         street ??= streetAt(car) ?? false;
@@ -30,7 +30,7 @@ export function createEventPlanner(random = Math.random) {
       }
       if ((car.x - origin.x) ** 2 + (car.z - origin.z) ** 2 > 49 ** 2 || Math.cos(origin.yaw - car.yaw) < 0.93) return false;
       const { along, side } = measure(origin, car);
-      return along >= -48 && along <= -32 && side > 0.3 && side < (half ?? 7.1) - 0.4;
+      return along >= -range[1] && along <= -range[0] && side > 0.3 && side < (half ?? 7.1) - 0.4;
     });
     for (const { site, origin, direction, events } of nearby) {
       if (visited.has(site.id)) continue;

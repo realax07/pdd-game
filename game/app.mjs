@@ -166,6 +166,18 @@ function drawCarPointer(ctx, x, y, yaw = 0) {
   ctx.restore();
 }
 
+function drawPracticeRoute(ctx, route, width, x = (point) => point.x, y = (point) => point.z) {
+  ctx.beginPath();
+  for (const [index, point] of route.path.entries()) {
+    if (index) ctx.lineTo(x(point), y(point));
+    else ctx.moveTo(x(point), y(point));
+  }
+  ctx.lineWidth = width;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#85c5ef';
+  ctx.stroke();
+}
+
 function drawMap(ctx, car, episode) {
   const { width, height } = ctx.canvas;
   ctx.clearRect(0, 0, width, height);
@@ -177,6 +189,7 @@ function drawMap(ctx, car, episode) {
   ctx.scale(-scale, -scale);
   ctx.translate(-car.x, -car.z);
   drawDistrict(ctx);
+  if (episode?.practiceRoute) drawPracticeRoute(ctx, episode.practiceRoute, 2.8);
   ctx.strokeStyle = '#536a5b';
   ctx.lineWidth = 2;
   ctx.stroke(mapDistrict);
@@ -191,7 +204,8 @@ function drawMap(ctx, car, episode) {
       ctx.stroke();
       ctx.beginPath();
     }
-    ctx.arc(-(episode.origin.x - car.x) * scale, -(episode.origin.z - car.z) * scale, 4, 0, Math.PI * 2);
+    const target = episode.practiceRoute?.destination ?? episode.origin;
+    ctx.arc(-(target.x - car.x) * scale, -(target.z - car.z) * scale, 4, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
@@ -243,9 +257,11 @@ function drawCityMap(ctx, car, episode) {
     ctx.fillRect(x - size / 2, y - size / 2, size, size);
   }
   if (episode) {
+    if (episode.practiceRoute) drawPracticeRoute(ctx, episode.practiceRoute, 2, (point) => mapX(point.x), (point) => mapY(point.z));
     ctx.fillStyle = '#ffcf76';
     ctx.beginPath();
-    ctx.arc(mapX(episode.origin.x), mapY(episode.origin.z), 5, 0, Math.PI * 2);
+    const target = episode.practiceRoute?.destination ?? episode.origin;
+    ctx.arc(mapX(target.x), mapY(target.z), 5, 0, Math.PI * 2);
     ctx.fill();
   }
   drawCarPointer(ctx, mapX(car.x), mapY(car.z), -car.yaw);

@@ -1,11 +1,62 @@
-import { residentialAccesses } from './district.mjs';
+import { nearestOnPath, residentialAccesses, residentialRoutes } from './district.mjs';
 import { measure, project } from './simulation.mjs';
 
 export function insideResidentialZone(zone, pose) {
+  if (zone.route) return insideRoute(zone.route, pose);
+  return insideAccess(zone, pose);
+}
+
+function insideAccess(zone, pose) {
   const { along, side } = measure(zone.origin, pose);
   if (along > zone.boundary) return false;
   return along >= -zone.access.length && Math.abs(side) <= zone.access.half
-    || Math.hypot(pose.x - zone.turnaround.x, pose.z - zone.turnaround.z) <= zone.turnaround.radius;
+    || Boolean(zone.turnaround && Math.hypot(pose.x - zone.turnaround.x, pose.z - zone.turnaround.z) <= zone.turnaround.radius);
+}
+
+function insideRoute(route, pose) {
+  return route.gates.every(({ origin, boundary }) => measure(origin, pose).along <= boundary)
+    && (nearestOnPath(route.road, pose).distance2 <= route.road.half ** 2
+      || nearestOnPath(route.bay, pose).distance2 <= route.bay.half ** 2);
+}
+
+function gateCrossing(gate, previous, current) {
+  const before = measure(gate.origin, previous);
+  const after = measure(gate.origin, current);
+  if ((before.along <= gate.boundary) === (after.along <= gate.boundary)) return null;
+  const fraction = (gate.boundary - before.along) / (after.along - before.along);
+  const side = before.side + (after.side - before.side) * fraction;
+  if (Math.abs(side) > gate.access.half + 0.25) return null;
+  return after.along > gate.boundary ? 'exit' : 'entry';
+}
+
+export function updateResidentialVisit(state, route, car, dt) {
+  const previous = state.previous;
+  state.previous = { x: car.x, z: car.z };
+  if (!previous) return null;
+  if (!state.entrance && Math.hypot(car.x - route.parking.x, car.z - route.parking.z) > route.road.length) return null;
+  for (const gate of route.gates) {
+    const crossing = gateCrossing(gate, previous, car);
+    if (crossing === 'entry') {
+      state.entrance = gate;
+      state.parked = false;
+      state.stopped = 0;
+    } else if (crossing === 'exit' && state.entrance) {
+      const through = state.entrance !== gate;
+      state.entrance = null;
+      return { through, parked: state.parked };
+    }
+  }
+  if (!state.entrance) return null;
+  if (nearestOnPath(route.road, car).distance2 > (route.road.half + 10) ** 2) {
+    state.entrance = null;
+    return null;
+  }
+  const { side, along } = measure(route.parking, car);
+  const inBay = Math.abs(side) < 0.65 && Math.abs(along) < 1.35
+    && Math.abs(Math.cos(car.yaw - route.parking.yaw)) > 0.93;
+  state.stopped = inBay && Math.abs(car.speed) < 0.1 ? state.stopped + dt : 0;
+  if (state.stopped >= 5) state.parked = true;
+  return null;
 }
 
 export function residentialActor(episode, time) {
@@ -35,9 +86,9 @@ function conflictsWithTraffic(zone, previous, front, vehicles) {
   });
 }
 
-export function checkResidentialDriving(state, zone, car, vehicles) {
+export function checkResidentialDriving(state, zone, car, vehicles, checkSpeed = true) {
   const errors = [];
-  if (insideResidentialZone(zone, car) && Math.abs(car.speed) * 3.6 > 20.5 && !state.speeding) {
+  if (checkSpeed && Math.abs(car.speed) * 3.6 > 20.5 && !state.speeding && insideResidentialZone(zone, car)) {
     state.speeding = true;
     errors.push('speed');
   }
@@ -67,7 +118,7 @@ export function createResidentialObserver() {
   let lastInside;
   let progress;
   return (car, vehicles, gradedZone) => {
-    const inside = residentialAccesses.find((candidate) => insideResidentialZone(candidate, car));
+    const inside = residentialAccesses.find((candidate) => insideAccess(candidate, car));
     if (inside && (zone !== inside || lastInside !== inside)) {
       zone = inside;
       progress = {};
@@ -79,8 +130,26 @@ export function createResidentialObserver() {
       zone = null;
       return [];
     }
-    const errors = checkResidentialDriving(progress, zone, car, vehicles);
+    const errors = checkResidentialDriving(progress, zone, car, vehicles, !zone.route);
     if (zone === gradedZone) return [];
     return zone.kind === 'courtyardExit' ? errors.map((error) => `courtyard-${error}`) : errors;
+  };
+}
+
+export function createResidentialRouteObserver() {
+  const visits = residentialRoutes.map((route) => ({ route, state: {} }));
+  return (car, dt, gradedZone) => {
+    const errors = [];
+    for (const { route, state } of visits) {
+      const visit = updateResidentialVisit(state, route, car, dt);
+      if (visit?.through && !visit.parked) errors.push(route.signed ? 'through' : 'courtyard-through');
+      const inside = Math.hypot(car.x - route.parking.x, car.z - route.parking.z) <= route.road.length && insideRoute(route, car);
+      if (!inside && !state.entrance) state.speeding = false;
+      if (inside && !state.speeding && Math.abs(car.speed) * 3.6 > 20.5) {
+        state.speeding = true;
+        if (gradedZone?.route !== route) errors.push(route.signed ? 'speed' : 'courtyard-speed');
+      }
+    }
+    return errors;
   };
 }

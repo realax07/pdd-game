@@ -63,6 +63,7 @@ export function siteApproaches(site) {
   const directions = siteTypes[site.kind].twoWay ? [1, -1] : [direction];
   return directions.map((heading) => ({
     direction: heading, ...(site.access ? { half: site.access.half } : {}),
+    ...(site.route ? { range: [17, 23] } : {}),
     origin: { ...site.origin, yaw: site.origin.yaw + (heading < 0 ? Math.PI : 0) },
   }));
 }

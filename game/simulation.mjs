@@ -1,5 +1,5 @@
 import { getScenario, variantOf } from './catalog.mjs';
-import { alongPath, courtyardExits, junctions, residentialZones, streets, obstructionAt, roundaboutOrigin, start, surfaceAt, trainingStreet, tramStops } from './district.mjs';
+import { alongPath, courtyardExits, junctions, residentialRoutes, residentialZones, streets, obstructionAt, roundaboutOrigin, start, surfaceAt, trainingStreet, tramStops } from './district.mjs';
 import { evaluateAdvanced } from './advanced-driving.mjs';
 import { busActor, circleActor, finishingGreenAt, progressPriority } from './priority-driving.mjs';
 import { footprint, footprintsOverlap, movingFootprintsOverlap } from './vehicle-collision.mjs';
@@ -8,7 +8,7 @@ import { controlledCrossingLine, crossingActor, crossingSignal, evaluateCrossing
 import { defaultVehicle } from './vehicles.mjs';
 import { controlledJunctions, updateJunctionApproach } from './junction-control.mjs';
 import { busLanes, updateBusLane } from './bus-lanes.mjs';
-import { checkResidentialDriving, residentialActor } from './residential-driving.mjs';
+import { checkResidentialDriving, residentialActor, updateResidentialVisit } from './residential-driving.mjs';
 import { emergencyDeceleration, emergencyPressureRate, handbrakeDeceleration, handbrakePressureRate,
   normalDeceleration, normalStoppingDistance, roadGrip, servicePressureRate } from './braking.mjs';
 
@@ -153,6 +153,7 @@ export function trainingOrigin(id) {
   if (id === 'tram-boarding') return tramStops[0].origin;
   if (id === 'residential-exit') return residentialZones[0].origin;
   if (id === 'courtyard-exit-drive') return courtyardExits[0].origin;
+  if (id === 'residential-shortcut-drive') return residentialRoutes[0].origin;
   if (id === 'bus-lane-turn') return busLanes[0].origin;
   if (['rail-crossing', 'unbarred-rail', 'rail-queue'].includes(id)) {
     const freight = streets.find(({ id }) => id === 'freight-avenue');
@@ -176,6 +177,8 @@ export function makeEpisode({ id, scenarioId, origin, seed, site, direction, roa
   if (!site && scenarioId === 'tram-boarding') site = tramStops[0];
   if (!site && scenarioId === 'residential-exit') site = residentialZones[0];
   if (!site && scenarioId === 'courtyard-exit-drive') site = courtyardExits[0];
+  const practiceRoute = scenarioId === 'residential-shortcut-drive' ? residentialRoutes[0] : null;
+  if (practiceRoute) site = practiceRoute.gates[0];
   const busLane = scenarioId === 'bus-lane-turn' ? busLanes[0] : null;
   if (busLane) {
     site = controlledJunctions.find(({ node }) => node === busLane.node);
@@ -184,7 +187,7 @@ export function makeEpisode({ id, scenarioId, origin, seed, site, direction, roa
   const arm = site?.approaches?.[direction];
   return {
     id, scenario: getScenario(scenarioId), origin, seed, site, direction, roadHalf, free,
-    busLane,
+    busLane, practiceRoute,
     junctionExercise: arm?.flashingExercise === scenarioId ? arm : undefined,
     variant: variantOf(scenarioId, seed), shown: false, seconds: 0, elapsed: 0,
     topSpeed: 0, stopped: 0, indicatorTime: 0, violations: new Set(), committed: false,
@@ -319,6 +322,23 @@ export function tickEpisode(episode, car, dt, traffic, activeSignal) {
   const { scenario, origin, variant } = episode;
   const { along, side } = measure(origin, car);
   episode.elapsed += dt;
+  if (episode.practiceRoute) {
+    const route = episode.practiceRoute;
+    episode.shown = true;
+    episode.seconds += dt;
+    episode.topSpeed = Math.max(episode.topSpeed, Math.abs(car.speed) * 3.6);
+    const visit = updateResidentialVisit(episode.residentialVisit ??= {}, route, car, dt);
+    if (visit?.through) {
+      episode.violations.add('decision');
+      return episodeResult(episode, 'failed');
+    }
+    if (car.surface === 'road' && Math.hypot(car.x - route.junction.x, car.z - route.junction.z) < 11) episode.usedJunction = true;
+    const goal = measure(route.destination, car);
+    if (episode.usedJunction && Math.abs(goal.along) < 6 && goal.side > 0.3 && goal.side < route.gates[1].street.half
+      && Math.cos(car.yaw - route.destination.yaw) > 0.85) return episodeResult(episode, 'passed');
+    if (episode.elapsed > 165 || Math.hypot(along, side) > 240) return episodeResult(episode, 'aborted');
+    return null;
+  }
   if (episode.busLane) {
     episode.shown = true;
     episode.seconds += dt;

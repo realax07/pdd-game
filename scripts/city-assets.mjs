@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { alongPath, bankSegments, blocks, bridgeDecks, districtBounds, landmarks, makePath, parks, perimeter, residentialZones, riverBanks, riverDistance, riverOutline,
+import { alongPath, bankSegments, blocks, bridgeDecks, districtBounds, landmarks, makePath, parks, perimeter, residentialAccesses, residentialRoutes, riverBanks, riverDistance, riverOutline,
   roadHeight, roundaboutOrigin, sidewalkHeight, sidewalkWidth, surfaceAt, tramRoute, tramStops } from '../game/district.mjs';
 import { cityDressing } from './landscape-layout.mjs';
 import { project } from '../game/simulation.mjs';
@@ -410,6 +410,23 @@ function roadway(parent, random) {
       if (index) faces.push(start - 2, start - 1, start + 1, start - 2, start + 1, start);
     });
   }
+  for (const { parking } of residentialRoutes) {
+    const addLine = (corners) => {
+      const start = vertices.length / 3;
+      for (const [side, along] of corners) {
+        const { x, z } = project(parking, side, along);
+        vertices.push(x, roadHeight + 0.012, z);
+      }
+      faces.push(start, start + 1, start + 2, start, start + 2, start + 3);
+    };
+    const width = 1.35;
+    const length = 3.2;
+    const stripe = 0.12;
+    addLine([[width, -length], [width + stripe, -length], [width + stripe, length], [width, length]]);
+    for (const end of [-length, length]) {
+      addLine([[-width, end], [width, end], [width, end + stripe], [-width, end + stripe]]);
+    }
+  }
   groundMesh(parent, vertices, faces, new THREE.MeshStandardMaterial({ color: 0xdeddd1, roughness: 0.94, side: THREE.DoubleSide }));
 }
 
@@ -734,7 +751,7 @@ export function buildCity(scene) {
   roadway(city, random);
   busLaneEquipment(city);
   tramway(city);
-  for (const { origin, access, boundary } of residentialZones) {
+  for (const { origin, access, boundary } of residentialAccesses.filter(({ kind }) => kind === 'residentialExit')) {
     roadSign(city, origin, access.half + 0.8, boundary, 'residential-end');
     roadSign(city, { ...origin, yaw: origin.yaw + Math.PI }, access.half + 0.8, -boundary, 'residential');
   }

@@ -4,7 +4,7 @@ import { followingGap } from './safety-rules.mjs';
 import { roadSites, siteApproaches } from './road-sites.mjs';
 import { createJunctionObserver } from './junction-control.mjs';
 import { createBusLaneObserver } from './bus-lanes.mjs';
-import { createResidentialObserver } from './residential-driving.mjs';
+import { createResidentialObserver, createResidentialRouteObserver } from './residential-driving.mjs';
 import { measure } from './simulation.mjs';
 
 const centerMarkings = Map.groupBy(roadMarkings.filter(({ type, offset }) => type === 'center' && offset >= 0), ({ street }) => street);
@@ -39,12 +39,15 @@ const residentialPrompts = {
   'courtyard-speed': { id: 'drive-courtyard-speed', code: 'courtyard-speed', text: 'Во дворе действует ограничение 20 км/ч.', rules: 'ПДД 10.2 и 17.4' },
   'courtyard-vehicle': { id: 'drive-courtyard-yield', code: 'courtyard-yield', text: 'На выезде из двора уступите транспорту на улице.', rules: 'ПДД 8.3 и 17.4' },
   'courtyard-pedestrian': { id: 'drive-courtyard-walker', code: 'courtyard-walker', text: 'На выезде из двора уступите пешеходу.', rules: 'ПДД 8.3 и 17.4' },
+  through: { id: 'drive-residential-through', code: 'residential-through', text: 'Сквозной проезд через жилую зону запрещён.', rules: 'ПДД 17.2' },
+  'courtyard-through': { id: 'drive-courtyard-through', code: 'courtyard-through', text: 'Сквозной проезд через двор запрещён.', rules: 'ПДД 17.2 и 17.4' },
 };
 
 export function createDrivingCoach(observe = () => {}, signalAt) {
   const observeJunction = createJunctionObserver(signalAt);
   const observeBusLane = createBusLaneObserver();
   const observeResidential = createResidentialObserver();
+  const observeResidentialRoutes = createResidentialRouteObserver();
   let previous;
   let previousPaint;
   let armed = false;
@@ -128,7 +131,7 @@ export function createDrivingCoach(observe = () => {}, signalAt) {
       const prompt = busLanePrompts[error];
       emit(prompt.id, prompt);
     }
-    for (const error of observeResidential(car, vehicles, gradedZone)) {
+    for (const error of [...observeResidential(car, vehicles, gradedZone), ...observeResidentialRoutes(car, dt, gradedZone)]) {
       const prompt = residentialPrompts[error];
       emit(prompt.id, prompt);
     }

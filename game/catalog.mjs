@@ -8,7 +8,7 @@ import { defaultVehicle } from './vehicles.mjs';
 export const CITY = 'first-city';
 export const VEHICLE = defaultVehicle.id;
 export const MODES = ['free_drive', 'scenario_practice'];
-export const CATALOG_VERSION = 15;
+export const CATALOG_VERSION = 16;
 export const SOURCE_REVISION = '4e9cb985dfe035a589e41c60d6af93359561849f';
 
 const originalDriving = [

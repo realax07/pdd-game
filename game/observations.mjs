@@ -72,6 +72,14 @@ export const observations = Object.fromEntries([
     rules: ['8.3', '17.3', '17.4'], reason: 'Автомобиль пересёк путь пешехода, проходившего у выезда из двора.',
   },
   {
+    id: 'drive-residential-through', title: 'Сквозной проезд через жилую зону', outcome: 'failed', practice: 'residential-shortcut-drive',
+    rules: ['17.2'], reason: 'Автомобиль проехал через жилую зону от одного въезда к другому без заезда к месту назначения во дворе.',
+  },
+  {
+    id: 'drive-courtyard-through', title: 'Сквозной проезд через двор', outcome: 'failed', practice: 'residential-shortcut-drive',
+    rules: ['17.2', '17.4'], reason: 'Запрет сквозного проезда действует и на дворовой территории без знаков жилой зоны.',
+  },
+  {
     id: 'drive-unlit', title: 'Движение днём без света', outcome: 'failed', practice: 'running-lights',
     rules: ['19.5'], reason: 'Вы ехали с выключенным ближним светом. Днём автомобиль обозначают ближним светом или дневными ходовыми огнями.',
   },
