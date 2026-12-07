@@ -3,7 +3,7 @@ import { createCanvas, CanvasElement } from '@napi-rs/canvas';
 import { Blob } from 'node:buffer';
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { buildCity, makeActorTemplates, makeObstacle, makeScenery, makeSiteTemplates, makeTransit } from './city-assets.mjs';
+import { buildCity, makeActorTemplates, makeObstacle, makeScenery, makeSiteTemplates, makeTransit, makeUrbanBuildings } from './city-assets.mjs';
 import { drivingScenarios, variantOf } from '../game/catalog.mjs';
 import { sceneryTemplate, vehicleTemplate } from '../game/scene-layout.mjs';
 import { buildSidewalkPaths } from '../server/road-geometry.mjs';
@@ -49,6 +49,7 @@ async function bake(name, scene) {
 const city = new THREE.Scene();
 const props = buildCity(city);
 await bake('city', city);
+await bake('urban-buildings', makeUrbanBuildings());
 const round = (value) => Math.round(value * 1000) / 1000;
 await writeFile(new URL('landscape.json', destination), JSON.stringify(props.map(({ model, x, y = 0.041, z, yaw, width, height, depth }) =>
   [model, ...[x, y, z, yaw, width, height, depth].map(round)])));

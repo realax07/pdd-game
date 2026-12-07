@@ -1,4 +1,4 @@
-import { alongPath, obstructionAt, residentialAccesses, riverDistance, streets, surfaceAt, tramStops } from './district.mjs';
+import { alongPath, obstructionAt, railwayCorridor, railwaySites, residentialAccesses, riverDistance, streets, surfaceAt, tramStops } from './district.mjs';
 import { controlledJunctions } from './junction-control.mjs';
 import { project } from './simulation.mjs';
 
@@ -15,11 +15,6 @@ export const siteTypes = {
   signalJunction: { events: ['blocked-junction', 'flashing-junction', 'flashing-stop'] },
 };
 
-const rails = [
-  ['freight-avenue', 47, 'gatedRail'], ['entuziastov', 237, 'openRail'],
-  ['dmitrovskoe', 233, 'openRail'], ['leninsky', 189, 'gatedRail'],
-  ['kutuzovsky-upper', 242, 'openRail'], ['brateevo', 321, 'gatedRail'],
-];
 const streetById = new Map(streets.map((street) => [street.id, street]));
 const sites = [];
 
@@ -31,7 +26,7 @@ function place(street, along, kind, options = {}) {
 place(streetById.get('boulevard'), 45, 'zebra');
 place(streetById.get('market-street'), 53, 'signalCrossing');
 place(streetById.get('station'), 35, 'speedZone', { limit: 40 });
-for (const [id, along, kind] of rails) place(streetById.get(id), along, kind);
+sites.push(...railwaySites);
 
 // The placements are derived from the street plan only and are identical in every drive.
 const types = ['zebra', 'busStop', 'zebra', 'speedZone', 'signalCrossing', 'busStop'];
@@ -95,7 +90,7 @@ export function siteClearance(site) {
     ...project(origin, half + 0.7, line - 0.75), yaw: origin.yaw, width: 1.55, depth: 3.2,
   }));
   if (site.kind.endsWith('Rail')) return [
-    { ...site.origin, width: 130, depth: 6.5 },
+    railwayCorridor(site),
     ...siteApproaches(site).flatMap(({ origin }) => [-27, -5.35].map((distance) => ({
       ...project(origin, 8.02, distance), yaw: origin.yaw, width: 1.6, depth: 2,
     }))),

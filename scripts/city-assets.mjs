@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { alongPath, bankSegments, blocks, bridgeDecks, districtBounds, landmarks, makePath, parks, perimeter, residentialAccesses, residentialRoutes, riverBanks, riverDistance, riverOutline,
-  roadHeight, roundaboutOrigin, sidewalkHeight, sidewalkWidth, surfaceAt, tramRoute, tramStops } from '../game/district.mjs';
+  roadHeight, roundaboutOrigin, sidewalkHeight, sidewalkWidth, surfaceAt, tramRoute, tramStops, urbanBuildings } from '../game/district.mjs';
 import { cityDressing } from './landscape-layout.mjs';
 import { project } from '../game/simulation.mjs';
 import { roundaboutLayout } from '../game/priority-driving.mjs';
@@ -103,6 +103,44 @@ function facade(palette, random, floors, base = false) {
       }
     }),
   });
+}
+
+export function makeUrbanBuildings() {
+  const skyline = new THREE.Group();
+  for (const [index, [name, { floors, colors, shape }]] of Object.entries(urbanBuildings).entries()) {
+    const glass = shape === 'office';
+    const skin = facade(colors, seeded(8014 + index), floors, true);
+    const ctx = skin.map.image.getContext('2d');
+    ctx.fillStyle = glass ? '#53636a' : '#686763';
+    ctx.fillRect(0, 0, 8, 8);
+    ctx.fillStyle = colors[1];
+    ctx.fillRect(0, 10, 8, 10);
+    ctx.fillStyle = colors[1];
+    if (shape === 'panel') for (const x of [3, 80, 166, 249]) ctx.fillRect(x, 22, 6, 472);
+    if (shape === 'masonry') for (const y of [42, 426]) ctx.fillRect(8, y, 248, 5);
+
+    const parts = [];
+    const add = (width, height, depth, y, { x = 0, z = 0, wall = false, accent = false } = {}) => {
+      const piece = new THREE.BoxGeometry(width, height, depth).translate(x, y + height / 2, z);
+      const uv = piece.getAttribute('uv');
+      for (let i = 0; i < uv.count; i++) {
+        const face = Math.floor(i / 4);
+        if (!wall || face === 2 || face === 3) uv.setXY(i, 0.015, accent ? 0.971 : 0.992);
+        else uv.setY(i, y + uv.getY(i) * height);
+      }
+      parts.push(piece);
+    };
+    const stepped = shape === 'tower' || glass;
+    const wallHeight = stepped ? 0.85 : 0.955;
+    add(1, wallHeight, 1, 0, { wall: true });
+    add(1, 0.012, 1, wallHeight, { accent: true });
+    if (stepped) add(glass ? 0.65 : 0.78, 0.105, glass ? 0.82 : 0.72, wallHeight + 0.012, { x: 0.04, wall: true });
+    add(glass ? 0.32 : 0.5, 0.033, 0.42, 0.967, { x: -0.07, z: 0.08 });
+    const mesh = new THREE.Mesh(mergeGeometries(parts), skin);
+    mesh.name = name;
+    skyline.add(mesh);
+  }
+  return skyline;
 }
 
 const wheel = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 22).rotateZ(Math.PI / 2);

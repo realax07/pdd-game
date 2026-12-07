@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bankSegments, blocks, bridgeDecks, landmarks, obstructionAt, parks, perimeter, plotIsClear,
-  riverDistance, roadDistance, roundaboutOrigin, sidewalkWidth, streets, surfaceAt, trafficRoutes } from '../game/district.mjs';
+import { alongPath, bankSegments, blocks, bridgeDecks, landmarks, obstructionAt, parks, perimeter, plotIsClear,
+  riverDistance, roadDistance, roundaboutOrigin, sidewalkWidth, streets, surfaceAt, trafficRoutes, withinDistrict } from '../game/district.mjs';
+import { metropolitanLabels, metropolitanStreets } from '../game/greater-moscow.mjs';
 import { markingStrip, roadMarkings } from '../game/road-markings.mjs';
 import { advanceCar, episodeVehicle, makeEpisode, measure, project, signalLights, startCar, tickEpisode, toggleLights, trainingOrigin } from '../game/simulation.mjs';
 import { advanceTraffic, createTraffic, mergeIntoTraffic, scriptedTraffic, trafficPose } from '../game/traffic.mjs';
@@ -102,7 +103,7 @@ test('МКАД, проспекты и старые кварталы соедин
     }
   }
   assert.ok(streets.every(({ from, to }) => connected.has(from) && connected.has(to)));
-  assert.ok(streets.reduce((total, street) => total + street.length, 0) > 50_000);
+  assert.ok(streets.reduce((total, street) => total + street.length, 0) > 70_000);
   const bridges = bridgeDecks();
   assert.equal(bridges.length, 16);
   const { asphalt } = buildRoadPolygons();
@@ -122,6 +123,28 @@ test('МКАД, проспекты и старые кварталы соедин
   }
   assert.equal(surfaceAt({ x: 198, z: 1 }).type, 'water');
   assert.equal(obstructionAt({ x: 198, z: 1 }), 'riverbank');
+});
+
+test('новые районы за МКАД связаны с городской сетью и застроены многоэтажными кварталами', () => {
+  const { asphalt } = buildRoadPolygons();
+  for (const [id] of metropolitanStreets) {
+    const street = streets.find((candidate) => candidate.id === id);
+    for (let at = 5; at < street.length - 4; at += 16) {
+      const center = alongPath(street, at);
+      for (const side of [-1.8, 1.8]) {
+        const lane = project(center, side, 0);
+        assert.ok(withinDistrict(lane), id);
+        assert.ok(contains(asphalt, lane), id);
+        assert.equal(obstructionAt(lane, 1), null, id);
+      }
+    }
+  }
+  assert.ok(blocks.filter(({ height }) => height >= 15).length > 5000);
+  for (const label of metropolitanLabels) {
+    assert.ok(blocks.filter((block) => distance(block, label) < 400 && block.height >= 25).length > 60, label.title);
+    assert.ok(trafficRoutes.some(({ stations }) => [...stations].some((id) => id.startsWith('mkad'))
+      && [...stations].some((id) => id.startsWith(`${label.id}-`))), label.title);
+  }
 });
 
 test('набережные обрываются у мостов, дома, парки и посадки занимают свободные участки', () => {

@@ -1,6 +1,7 @@
 import { roundaboutLayout } from './priority-driving.mjs';
 import { cityBoundary, expansionParks, newStreets, newTrafficLoops, outerNodes, riverSections } from './moscow-layout.mjs';
-import { landmarkParcels, suburbanLoops, suburbanNodes, suburbanStreets } from './greater-moscow.mjs';
+import { landmarkParcels, metropolitanLoops, metropolitanNodes, metropolitanParks, metropolitanStreets,
+  suburbanLoops, suburbanNodes, suburbanStreets } from './greater-moscow.mjs';
 import { parcelIndex, parcelSamples } from './parcels.mjs';
 
 const point = ([x, z]) => ({ x, z });
@@ -17,6 +18,7 @@ const nodes = Object.fromEntries(Object.entries({
   hills: [-292, 188], observatory: [-174, 258], campus: [-94, 228], terrace: [7, 253], marina: [102, 206],
   ...outerNodes,
   ...suburbanNodes,
+  ...metropolitanNodes,
 }).map(([id, position]) => [id, point(position)]));
 
 export const HALF_ROAD = 7.3;
@@ -69,6 +71,7 @@ const entries = [
   ['marina-link', 'marina', 'court', 4.8, [[97, 174], [97, 149], [90, 126]]],
   ...newStreets,
   ...suburbanStreets,
+  ...metropolitanStreets,
 ];
 
 function rounded(points, cut, closed = false) {
@@ -104,7 +107,6 @@ export const streets = entries.map(([id, from, to, half, via]) => {
   return { id, from, to, half, center, waypoints, ...makePath(rounded(waypoints, 9)) };
 });
 const streetById = new Map(streets.map((street) => [street.id, street]));
-const coreStreetCount = streets.length - newStreets.length - suburbanStreets.length;
 
 export const trainingStreet = alongPath(streetById.get('dmitrovskoe'), 77);
 
@@ -205,6 +207,7 @@ const parkCandidates = [
   { x: -184, z: 137, width: 44, depth: 30, yaw: -0.22, type: 'park' },
   { x: -124, z: 185, width: 38, depth: 38, yaw: -0.14, type: 'square' },
   ...expansionParks,
+  ...metropolitanParks,
 ];
 
 const cellSize = 24;
@@ -367,7 +370,21 @@ export function bridgeDecks() {
   });
 }
 
+export const railwaySites = [
+  ['freight-avenue', 47, 'gatedRail'], ['entuziastov', 237, 'openRail'],
+  ['dmitrovskoe', 233, 'openRail'], ['leninsky', 189, 'gatedRail'],
+  ['kutuzovsky-upper', 242, 'openRail'], ['brateevo', 321, 'gatedRail'],
+].map(([id, along, kind]) => {
+  const street = streetById.get(id);
+  return { id: `${kind}:${id}:${along}`, street, along, kind, origin: alongPath(street, along) };
+});
+
+export function railwayCorridor({ origin }) {
+  return { ...origin, width: 130, depth: 6.5 };
+}
+
 const parcels = parcelIndex();
+for (const site of railwaySites) parcels.add(railwayCorridor(site), 1.4);
 function reservePlots(candidates) {
   return candidates.flatMap((candidate) => {
     for (const scale of [1, 0.88, 0.74, 0.60]) {
@@ -433,39 +450,63 @@ function intersectsBuilding(p, radius) {
   });
 }
 
+export const urbanBuildings = {
+  BrickFront: { floors: 5, colors: ['#c5ad90', '#92755e'], shape: 'masonry' },
+  LimestoneFront: { floors: 7, colors: ['#d3cbbb', '#aaa090'], shape: 'masonry' },
+  RedBrickCourt: { floors: 8, colors: ['#a77968', '#795d54'], shape: 'masonry' },
+  PanelOchre: { floors: 9, colors: ['#b2a794', '#9d795c'], shape: 'panel' },
+  PanelCream: { floors: 12, colors: ['#cec6b6', '#8e8d80'], shape: 'panel' },
+  PanelMint: { floors: 16, colors: ['#aab5ac', '#6f8a84'], shape: 'panel' },
+  ApartmentSand: { floors: 18, colors: ['#b2a395', '#85766d'], shape: 'tower' },
+  ApartmentPale: { floors: 22, colors: ['#b8beb9', '#7b8a8b'], shape: 'tower' },
+  OfficeSilver: { floors: 19, colors: ['#7c929d', '#5c6e7c'], shape: 'office' },
+  OfficeBlue: { floors: 27, colors: ['#597682', '#425a6b'], shape: 'office' },
+};
+
 function buildDistrictBlocks() {
   let seed = 64189;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
   const result = [];
-  const homes = residentialAccesses.flatMap(({ origin }) => [[-13, -25], [13, -31], [-14, -47], [15, -52]].map(([side, along], index) => ({
-    x: origin.x - side * Math.cos(origin.yaw) + along * Math.sin(origin.yaw),
-    z: origin.z + side * Math.sin(origin.yaw) + along * Math.cos(origin.yaw),
-    width: 10.5, depth: 9.5, height: index % 2 ? 6.2 : 5.3, type: 'house', yaw: origin.yaw + Math.PI / 2,
-  })));
-  for (const block of [...centralBlocks, ...homes]) {
-    if (!plotIsClear(block, 2.7) || parcels.intersects(block, 0.5)) continue;
-    parcels.add(block, 0.65);
+  const place = (block, clearance = 3.55, separation = 1.05) => {
+    if (!plotIsClear(block, clearance) || parcels.intersects(block, separation)) return;
+    parcels.add(block, separation);
     recordBuilding(block);
     result.push(block);
+  };
+  const urban = (model, pose, width, depth) => ({
+    ...pose, model, width, depth, height: urbanBuildings[model].floors * 3.05,
+    type: 'urban',
+  });
+  for (const block of centralBlocks) place(block, 2.7, 0.55);
+  for (const { origin } of residentialAccesses) {
+    for (const [side, along, model] of [[-13.5, -24, 'LimestoneFront'], [13.5, -29, 'BrickFront'],
+      [-15, -46, 'PanelOchre'], [15.5, -51, 'RedBrickCourt']]) {
+      place(urban(model, { ...offsetFrom(origin, side, along), yaw: origin.yaw }, 13, 16));
+    }
   }
-  for (const street of streets.slice(coreStreetCount)) {
-    const outsideCenter = street.id.startsWith('mkad-') || Math.abs(street.waypoints[0].x) > 650 || Math.abs(street.waypoints[0].z) > 590;
-    for (let distance = 22; distance < street.length - 24; distance += (outsideCenter ? 45 : 25) + random() * 19) {
-      const { x, z, yaw } = alongPath(street, distance);
+  const masonry = ['BrickFront', 'LimestoneFront', 'RedBrickCourt', 'PanelOchre'];
+  const residential = ['PanelOchre', 'PanelCream', 'PanelMint', 'ApartmentSand', 'ApartmentPale'];
+  const business = ['PanelCream', 'ApartmentSand', 'ApartmentPale', 'OfficeSilver', 'OfficeBlue'];
+  for (const row of [0, 1, 2]) {
+    for (const street of streets) {
+      if (street.id.includes('bridge') || street.id.startsWith('circle')) continue;
+      const ring = street.id.startsWith('mkad-');
+      const gap = row === 0 ? 25 : row === 1 ? 35 : 47;
       for (const side of [-1, 1]) {
-        const business = x > 249 && x < 378 && z > -97 && z < 38;
-        const outer = outsideCenter || street.id.startsWith('belt-');
-        if (random() < (outer ? 0.62 : 0.23)) continue;
-        const type = business ? 'tower' : outer ? 'house' : ['brick', 'house', 'market', 'depot'][Math.floor(random() * 4)];
-        const width = 13 + random() * 10;
-        const depth = 10 + random() * 9;
-        const height = business ? [32, 43, 56][Math.floor(random() * 3)] : [6, 9, 12, 15][Math.floor(random() * 4)];
-        const offset = street.half + width / 2 + 7 + random() * 4;
-        const block = { x: x + Math.cos(yaw) * side * offset, z: z - Math.sin(yaw) * side * offset, width, depth, height, type, yaw };
-        if (!plotIsClear(block, 3.4) || parcels.intersects(block, 1.1)) continue;
-        parcels.add(block, 0.65);
-        recordBuilding(block);
-        result.push(block);
+        for (let at = 16 + random() * 12; at < street.length - 13; at += gap + random() * (ring ? 17 : 8)) {
+          const point = alongPath(street, at);
+          const radius = Math.hypot(point.x, point.z);
+          if (row === 2 && radius < 440) continue;
+          const cluster = Math.hypot(point.x - 315, point.z - 64) < 225
+            || Math.hypot(point.x - 935, point.z - 180) < 240
+            || Math.hypot(point.x + 755, point.z - 885) < 150;
+          const choices = cluster ? business : radius < 465 ? masonry : residential;
+          const model = choices[Math.floor(random() * choices.length)];
+          const width = (radius < 465 ? 12 : 16) + random() * 9;
+          const depth = gap * 0.76 + random() * 7;
+          const setback = (ring ? 15 : 4.25) + row * 28 + random() * 2.7;
+          place(urban(model, { ...offsetFrom(point, side * (street.half + width / 2 + setback), 0), yaw: point.yaw }, width, depth));
+        }
       }
     }
   }
@@ -516,7 +557,7 @@ const originalTrafficLoops = [
   ['upper-terrace', 'marina-drive', 'marina-link', 'north-promenade', 'quay-approach', 'library', 'campus-lane'],
 ];
 export const urbanTrafficRouteCount = originalTrafficLoops.length;
-export const trafficRoutes = [...originalTrafficLoops, ...newTrafficLoops, ...suburbanLoops].map(districtLoop);
+export const trafficRoutes = [...originalTrafficLoops, ...newTrafficLoops, ...suburbanLoops, ...metropolitanLoops].map(districtLoop);
 export const tramRoute = trafficRoutes.find(({ stations }) => stations.size === 4
   && ['innerNorthBank', 'innerNorth', 'outerNorth', 'outerNorthBank'].every((node) => stations.has(node)));
 export const tramStops = [['garden-north', 48, 1], ['garden-north', 191, 1], ['belt-north', 148, -1]]

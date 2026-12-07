@@ -92,6 +92,71 @@ export const suburbanLoops = [
   ['strogino', 'mkad-northwest-bank', 'mkad-north-bridge', 'volokolamsky-upper', 'tushinsky-bridge'],
 ];
 
+const infill = [
+  ['campus-north-link', 'campus', 'innerNorth', 5.8, []],
+  ['terminal-exchange', 'terminal', 'exchange', 5.7, []],
+  ['east-south-crossway', 'innerEast', 'southBridgeEast', 6.1, []],
+  ['park-tech-link', 'techPark', 'eastPark', 5.6, []],
+  ['north-bank-local', 'outerNorthBank', 'northernPark', 6.4, []],
+];
+
+function beyondRing([id, title], ends, rows, ringSection) {
+  const node = (row, column) => `${id}-${row + 1}-${column + 1}`;
+  const cross = (row, column) => `${id}-cross-${row + 1}-${column + 1}`;
+  const local = (row, column) => `${id}-local-${row + 1}-${column + 1}`;
+  const nodes = Object.fromEntries(rows.flatMap((points, row) => points.map((point, column) => [node(row, column), point])));
+  const access = ends.map((end, i) => [`${id}-access-${i + 1}`, end, node(0, i * 2), 7.3, []]);
+  const streets = [...access,
+    ...rows.flatMap((_, row) => [0, 1].map((column) => [cross(row, column), node(row, column), node(row, column + 1), row === 1 ? 7.3 : 6.1, []])),
+    ...[0, 1].flatMap((row) => [0, 1, 2].map((column) => [local(row, column), node(row, column), node(row + 1, column), column === 1 ? 5.5 : 6.2, []])),
+  ];
+  const loops = [
+    [access[0][0], cross(0, 0), cross(0, 1), access[1][0], ringSection],
+    ...[0, 1].map((row) => [cross(row, 0), cross(row, 1), local(row, 2), cross(row + 1, 1), cross(row + 1, 0), local(row, 0)]),
+    [local(0, 1), cross(1, 1), local(0, 2), cross(0, 1)],
+    [local(1, 1), cross(2, 0), local(1, 0), cross(1, 0)],
+  ];
+  const [x, z] = rows[1][1].map((coordinate, i) => (coordinate + rows[2][2][i]) / 2);
+  const [labelX, labelZ] = rows[1][1];
+  return { nodes, streets, loops, label: { id, title, x: labelX, z: labelZ }, park: { x, z, width: 52, depth: 44, yaw: 0.18, type: 'park' } };
+}
+
+const outerDistricts = [
+  beyondRing(['novokosino', 'Новокосино'], ['mkadShosse', 'mkadEast'], [
+    [[-1975, 135], [-2085, 418], [-1880, 815]],
+    [[-2235, 95], [-2290, 411], [-2160, 755]],
+    [[-2440, 57], [-2485, 382], [-2370, 728]],
+  ], 'mkad-east-shosse'),
+  beyondRing(['severny', 'Северный'], ['mkadNorth', 'mkadNortheast'], [
+    [[-54, 1825], [-406, 1828], [-826, 1737]],
+    [[-21, 2070], [-475, 2065], [-929, 1976]],
+    [[-115, 2300], [-510, 2255], [-961, 2180]],
+  ], 'mkad-north-northeast'),
+  beyondRing(['kuncevo', 'Кунцево'], ['mkadKuntsevo', 'mkadNorthwest'], [
+    [[2030, -62], [2100, 360], [1980, 805]],
+    [[2268, -8], [2324, 385], [2190, 742]],
+    [[2480, 18], [2515, 374], [2435, 710]],
+  ], 'mkad-west-north'),
+  beyondRing(['south-butovo', 'Южное Бутово'], ['mkadSouth', 'mkadSouthwest'], [
+    [[-351, -1790], [53, -1807], [497, -1718]],
+    [[-398, -2005], [12, -1977], [465, -1945]],
+    [[-332, -2240], [73, -2280], [476, -2167]],
+  ], 'mkad-southwest'),
+];
+
+export const metropolitanNodes = Object.assign({}, ...outerDistricts.map(({ nodes }) => nodes));
+export const metropolitanStreets = [...infill, ...outerDistricts.flatMap(({ streets }) => streets)];
+export const metropolitanParks = outerDistricts.map(({ park }) => park);
+export const metropolitanLabels = outerDistricts.map(({ label }) => label);
+export const metropolitanLoops = [
+  ['campus-north-link', 'university-radial', 'campus-drive'],
+  ['terminal-exchange', 'reservoir-drive', 'orchard-road'],
+  ['east-south-crossway', 'east-south-radial', 'garden-east-south'],
+  ['park-tech-link', 'east-park-drive', 'belt-east-south', 'eastern-commercial-outer'],
+  ['north-bank-local', 'dmitrovskoe', 'belt-north'],
+  ...outerDistricts.flatMap(({ loops }) => loops),
+];
+
 export const landmarkParcels = [
   { id: 'kremlin', title: 'Кремль и Красная площадь', x: 52, z: -28, width: 34, depth: 28, yaw: -0.14 },
   { id: 'city', title: 'Москва-Сити', x: 307, z: 76, width: 46, depth: 46, yaw: -0.1 },

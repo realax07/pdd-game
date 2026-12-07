@@ -39,7 +39,7 @@ export function cityDressing(random) {
   const lamps = [];
   const importedBuildings = new Set();
   for (const [index, block] of blocks.entries()) {
-    let model;
+    let model = block.model;
     if (block.type === 'house') model = choose(houses, random);
     else if (block.type === 'brick' && (Math.hypot(block.x, block.z) < 280 || index % 4 === 0)) {
       model = block.height >= 14 ? 'BrickRow' : 'BrickCorner';
@@ -47,7 +47,7 @@ export function cityDressing(random) {
     else if (block.type === 'tower' && Math.hypot(block.x, block.z) < 280) model = 'BrickBlock';
     if (!model) continue;
     importedBuildings.add(block);
-    props.push({ ...block, ...(block.type === 'house' ? {} : streetFacing(block)), model });
+    props.push({ ...block, ...(block.model || block.type === 'house' ? {} : streetFacing(block)), model });
   }
   const lampPlots = parcelIndex();
   for (const street of streets) {

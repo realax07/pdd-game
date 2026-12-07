@@ -1,14 +1,16 @@
 extends RefCounted
 
 const Props = preload("res://landscape/props.glb")
+const UrbanBuildings = preload("res://generated/urban-buildings.glb")
 const CELL_SIZE := 145.0
 
 static func populate(city: Node3D) -> void:
-	var models := Props.instantiate()
 	var meshes := {}
-	for model: MeshInstance3D in models.get_children():
-		meshes[String(model.name)] = model.mesh
-	models.free()
+	for source in [Props, UrbanBuildings]:
+		var models: Node = source.instantiate()
+		for model: MeshInstance3D in models.get_children():
+			meshes[String(model.name)] = model.mesh
+		models.free()
 
 	var rows: Array = JSON.parse_string(FileAccess.get_file_as_string("res://generated/landscape.json"))
 	var groups := {}

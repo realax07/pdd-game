@@ -1,6 +1,7 @@
 import { describeResult, getScenario, ruleCaption, ruleId, scenarios } from './catalog.mjs';
 import { createWorld } from './city.mjs';
 import { districtBounds, landmarks, perimeter, riverOutline } from './district.mjs';
+import { metropolitanLabels } from './greater-moscow.mjs';
 import roadPolygons from './road-polygons.mjs';
 import { createDrivingCoach } from './driving-coach.mjs';
 import { createEventPlanner } from './free-events.mjs';
@@ -225,9 +226,17 @@ function drawCityMap(ctx, car, episode) {
   ctx.scale(-scale, -scale);
   drawDistrict(ctx);
   ctx.restore();
-  const labels = [];
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+  ctx.font = '600 10px sans-serif';
+  ctx.strokeStyle = '#293b37';
+  ctx.lineWidth = 3;
+  ctx.fillStyle = '#d1dcd5';
+  for (const { title, x, z } of metropolitanLabels) {
+    ctx.strokeText(title, mapX(x), mapY(z) - 6);
+    ctx.fillText(title, mapX(x), mapY(z) - 6);
+  }
+  const labels = [];
   ctx.font = '600 11px sans-serif';
   for (const [index, landmark] of landmarks.entries()) {
     const origin = [mapX(landmark.x), mapY(landmark.z)];

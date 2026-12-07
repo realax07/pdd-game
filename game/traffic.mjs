@@ -107,6 +107,12 @@ function routePose(actor, distance, weight = actor.merge?.weight ?? 0) {
   return pose;
 }
 
+function crossesStraight(actor, junction) {
+  const approach = routePose(actor, junction.along - junction.clearance * actor.direction, 0);
+  const exit = routePose(actor, junction.along + junction.clearance * actor.direction, 0);
+  return Math.cos(exit.yaw - approach.yaw) > 0.985 && Math.abs(measure(approach, exit).side) < 0.7;
+}
+
 function reserveIntersections(actors, targets, controls) {
   const approaches = new Map();
   actors.forEach((actor, index) => {
@@ -116,12 +122,23 @@ function reserveIntersections(actors, targets, controls) {
       const remaining = distance - junction.clearance;
       if (remaining >= 18) continue;
       if (!approaches.has(junction.id)) approaches.set(junction.id, []);
-      approaches.get(junction.id).push({ index, distance, remaining });
+      approaches.get(junction.id).push({ index, distance, remaining, junction });
     }
   });
   for (const drivers of approaches.values()) {
     drivers.sort((a, b) => a.distance - b.distance);
-    for (const { index, remaining } of drivers.slice(1)) {
+    const [leader, ...waiting] = drivers;
+    const first = actors[leader.index];
+    let oppositeReserved = false;
+    for (const { index, remaining, junction } of waiting) {
+      const actor = actors[index];
+      const opposing = Math.cos(first.yaw - actor.yaw) < -0.985;
+      const sidewaysClearance = ((first.width ?? 1.94) + (actor.width ?? 1.94)) / 2 + 0.5;
+      if (!oppositeReserved && opposing && Math.abs(measure(first, actor).side) > sidewaysClearance
+        && crossesStraight(first, leader.junction) && crossesStraight(actor, junction)) {
+        oppositeReserved = true;
+        continue;
+      }
       // Keep vehicles outside the junction while the leading one clears it.
       targets[index] = Math.min(targets[index], Math.sqrt(7 * Math.max(0, remaining)));
     }

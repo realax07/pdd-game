@@ -64,7 +64,7 @@ func _ready() -> void:
 	_walkers.configure(_pedestrian)
 	add_child(_vehicle_audio)
 	_camera.fov = 65.0
-	_camera.far = 410.0
+	_camera.far = 620.0
 	add_child(_camera)
 	_camera.make_current()
 
@@ -75,7 +75,7 @@ func _ready() -> void:
 	_environment.ambient_light_energy = 0.59
 	_environment.fog_enabled = true
 	_environment.fog_light_color = Color("adbdc4")
-	_environment.fog_density = 0.0037
+	_environment.fog_density = 0.0026
 	var illumination := WorldEnvironment.new()
 	illumination.environment = _environment
 	add_child(illumination)
