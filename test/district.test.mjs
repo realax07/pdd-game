@@ -128,7 +128,13 @@ test('МКАД, проспекты и старые кварталы соедин
 
 test('местные улицы разветвляют сеть внутри МКАД, застройка заполняет пространство между проспектами', () => {
   const localIds = new Set(neighborhoodStreets.map(([id]) => id));
-  assert.ok(localIds.size >= 100);
+  assert.ok(localIds.size >= 140);
+  const fourWay = junctions.filter(({ id, arms }) => id.startsWith('local-') && arms.length === 4);
+  assert.ok(fourWay.length >= 12);
+  for (const { arms } of fourWay) {
+    assert.equal(new Set(arms.map(({ street }) => street.id)).size, 3);
+  }
+  assert.ok(roadMarkings.some(({ street, type }) => localIds.has(street.id) && type === 'center-dashed'));
   const { asphalt } = buildRoadPolygons();
   for (const street of streets.filter(({ id }) => localIds.has(id))) {
     for (let at = 5; at < street.length - 4; at += 16) {

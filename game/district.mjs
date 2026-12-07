@@ -104,7 +104,7 @@ export function makePath(points) {
 
 function makeStreet([id, from, to, half, via]) {
   const waypoints = [nodes[from], ...via.map(point), nodes[to]];
-  const center = half > 6.5 ? 'double' : half >= 4.6 ? 'solid' : null;
+  const center = half > 6.5 ? 'double' : half >= 4.6 ? id.startsWith('local-') ? 'mixed' : 'solid' : null;
   const path = makePath(rounded(waypoints, 9));
   return { id, from, to, half, center, waypoints, ...path,
     connections: [{ node: from, at: 0 }, { node: to, at: path.length }] };
@@ -116,6 +116,8 @@ for (const [id, firstStreet, firstAt, secondStreet, secondAt, half, via] of neig
   const [from, to] = [[firstStreet, firstAt], [secondStreet, secondAt]].map(([host, at], index) => {
     const node = `${id}-${index === 0 ? 'a' : 'b'}`;
     const street = streetById.get(host);
+    const connection = street.connections.find((candidate) => Math.abs(candidate.at - at) < 0.001);
+    if (connection) return connection.node;
     nodes[node] = alongPath(street, at);
     street.connections.push({ node, at });
     return node;
@@ -559,6 +561,16 @@ function buildDistrictBlocks() {
       }
     }
   }
+  // Smaller buildings occupy gaps left between apartment blocks.
+  for (let x = -1710; x < 1760; x += 37) {
+    for (let z = -1530; z < 1600; z += 37) {
+      const location = { x: x + (random() - 0.5) * 20, z: z + (random() - 0.5) * 20 };
+      if (!insideMkad(location) || riverDistance(location) < 10) continue;
+      const yaw = Math.round(Math.atan2(x, z) * 4) / 4;
+      const model = masonry[Math.floor(random() * 3)];
+      place(urban(model, { ...location, yaw }, 11 + random() * 3, 13 + random() * 5), 3.8, 1.1);
+    }
+  }
   return result;
 }
 
@@ -595,23 +607,27 @@ function districtLoop(ids) {
 }
 
 function neighborhoodLoop(ids) {
+  const stations = new Set(ids);
   const vertices = ids.flatMap((from, i) => {
     const to = ids[(i + 1) % ids.length];
     const arms = junctionArms.get(from);
     const arm = arms.find(({ street, at, direction }) => {
-      const current = street.connections.findIndex((connection) => connection.at === at);
-      return street.connections[current + direction]?.node === to;
+      const target = street.connections.find(({ node }) => node === to);
+      return target && Math.sign(target.at - at) === direction;
     });
     if (!arm) throw new Error(`Разрыв местного маршрута между ${from} и ${to}`);
-    const { street, at, direction, length } = arm;
-    const end = at + length * direction;
+    const { street, at, direction } = arm;
+    const end = street.connections.find(({ node }) => node === to).at;
     const low = Math.min(at, end);
     const high = Math.max(at, end);
+    for (const { node, at } of street.connections) {
+      if (at > low && at < high) stations.add(node);
+    }
     const between = street.spans.filter(({ start }) => start > low + 0.08 && start < high - 0.08)
       .map(({ from }) => from);
     return [alongPath(street, at), ...(direction < 0 ? between.reverse() : between)];
   });
-  return { ...makePath(rounded(vertices, 6, true)), stations: new Set(ids) };
+  return { ...makePath(rounded(vertices, 6, true)), stations };
 }
 
 const originalTrafficLoops = [

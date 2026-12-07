@@ -39,7 +39,25 @@ export const roadMarkings = streets.flatMap((street) => {
   };
   if (street.center === 'double') {
     for (const side of [-1, 1]) line(begin, end, side * 0.16, 0.13, 'center');
-  } else if (street.center === 'solid') line(begin, end, 0, 0.15, 'center');
+  } else if (street.center === 'solid') {
+    line(begin, end, 0, 0.15, 'center');
+  } else if (street.center === 'mixed') {
+    const limits = [begin, ...street.connections.slice(1, -1).map(({ at }) => at), end];
+    for (const [index, from] of limits.slice(0, -1).entries()) {
+      const to = limits[index + 1];
+      if (to - from <= 44) {
+        line(from, to, 0, 0.15, 'center');
+        continue;
+      }
+      const first = from + 19;
+      const last = to - 19;
+      line(from, first, 0, 0.15, 'center');
+      for (let at = first + 1.8; at + 2.9 < last; at += 6.3) {
+        line(at, at + 2.9, 0, 0.13, 'center-dashed');
+      }
+      line(last, to, 0, 0.15, 'center');
+    }
+  }
   if (street.half >= 7) {
     const busLane = busLanes.find((candidate) => candidate.street === street);
     const busInterval = busLane && [busLaneStation(busLane, busLane.start), busLaneStation(busLane, busLane.line)].sort((a, b) => a - b);
