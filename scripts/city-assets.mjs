@@ -106,7 +106,7 @@ function facade(palette, random, floors, base = false) {
 }
 
 export function makeUrbanBuildings() {
-  const skyline = new THREE.Group();
+  const skyline = new THREE.Scene();
   for (const [index, [name, { floors, colors, shape }]] of Object.entries(urbanBuildings).entries()) {
     const glass = shape === 'office';
     const skin = facade(colors, seeded(8014 + index), floors, true);

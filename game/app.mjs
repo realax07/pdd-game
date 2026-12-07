@@ -258,11 +258,13 @@ function drawCityMap(ctx, car, episode) {
     ctx.fillStyle = '#142329';
     ctx.fillText(String(index + 1), x, y + 0.3);
   }
-  for (const { kind, origin } of roadSites) {
+  for (const { kind, origin, node } of roadSites) {
     const x = mapX(origin.x), y = mapY(origin.z);
     ctx.fillStyle = kind.endsWith('Junction') ? '#f6c577' : kind.endsWith('Rail') ? '#ff8e86' : kind.endsWith('Stop') ? '#85c5ef'
       : kind === 'speedZone' ? '#d9afed' : ['residentialExit', 'courtyardExit'].includes(kind) ? '#bde3a1' : '#f1f0df';
-    const size = kind.endsWith('Junction') ? 2 : 3;
+    const local = node?.startsWith('local-');
+    const size = local ? 1.15 : kind.endsWith('Junction') ? 2 : 3;
+    if (local) ctx.fillStyle = '#afa183';
     ctx.fillRect(x - size / 2, y - size / 2, size, size);
   }
   if (episode) {

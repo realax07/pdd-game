@@ -41,7 +41,7 @@ process.umask(0o077);
 const store = openStore(resolve(root, env.GAME_DB_PATH ?? `.game-data/${local ? 'local' : 'production'}.sqlite`));
 const mime = { html: 'text/html', css: 'text/css', js: 'text/javascript' };
 const assets = new Map([
-  ...['app', 'catalog', 'advanced-driving', 'priority-driving', 'decisions', 'additional-decisions', 'city', 'district', 'moscow-layout', 'greater-moscow', 'parcels', 'simulation', 'traffic', 'vehicle-collision', 'road-markings', 'scene-layout', 'driving-coach', 'braking', 'safety-rules', 'crossing-driving', 'junction-control', 'road-sites', 'free-events', 'observations', 'vehicles', 'bus-lanes', 'residential-driving'].map((name) => [`assets/${name}.mjs`, [`game/${name}.mjs`, 'js']]),
+  ...['app', 'catalog', 'advanced-driving', 'priority-driving', 'decisions', 'additional-decisions', 'city', 'district', 'neighborhood-layout', 'moscow-layout', 'greater-moscow', 'parcels', 'simulation', 'traffic', 'vehicle-collision', 'road-markings', 'scene-layout', 'driving-coach', 'braking', 'safety-rules', 'crossing-driving', 'junction-control', 'road-sites', 'free-events', 'observations', 'vehicles', 'bus-lanes', 'residential-driving'].map((name) => [`assets/${name}.mjs`, [`game/${name}.mjs`, 'js']]),
   ['assets/style.css', ['game/style.css', 'css']],
 ]);
 const godotDir = resolve(root, env.GAME_GODOT_BUILD ?? '.game-data/godot');

@@ -1,20 +1,17 @@
-import { alongPath, junctions, streets } from './district.mjs';
+import { alongPath, junctions, streetArmYaw, streets } from './district.mjs';
 import { roadSites, siteTypes } from './road-sites.mjs';
 import { busLaneBoundary, busLanes, busLaneStation } from './bus-lanes.mjs';
 
 const nodes = new Map(junctions.map((node) => [node.id, node]));
 
-function approachYaw(street, node) {
-  return street.from === node ? street.spans[0].yaw : street.spans.at(-1).yaw + Math.PI;
-}
-
 function margin(street, id) {
-  const yaw = approachYaw(street, id);
-  let length = nodes.get(id).radius + 1.5;
-  for (const other of streets) {
-    if (other === street || (other.from !== id && other.to !== id)) continue;
-    const delta = approachYaw(other, id) - yaw;
-    if (Math.cos(delta) > 0) length = Math.max(length, Math.min(26, (other.half + 1.2) / Math.max(0.1, Math.abs(Math.sin(delta)))));
+  const node = nodes.get(id);
+  const yaw = streetArmYaw(node.arms.find((arm) => arm.street === street));
+  let length = node.radius + 1.5;
+  for (const arm of node.arms) {
+    if (arm.street === street) continue;
+    const delta = streetArmYaw(arm) - yaw;
+    if (Math.cos(delta) > 0) length = Math.max(length, Math.min(26, (arm.street.half + 1.2) / Math.max(0.1, Math.abs(Math.sin(delta)))));
   }
   return length;
 }
@@ -25,7 +22,12 @@ export const roadMarkings = streets.flatMap((street) => {
   const marks = [];
   if (end <= begin) return marks;
   const gaps = roadSites.filter((site) => site.street === street && siteTypes[site.kind].gap)
-    .map(({ along, kind }) => [along - siteTypes[kind].gap, along + siteTypes[kind].gap]).sort(([a], [b]) => a - b);
+    .map(({ along, kind }) => [along - siteTypes[kind].gap, along + siteTypes[kind].gap]);
+  for (const { node, at } of street.connections.slice(1, -1)) {
+    const gap = nodes.get(node).radius + 1.5;
+    gaps.push([at - gap, at + gap]);
+  }
+  gaps.sort(([a], [b]) => a - b);
   const line = (from, to, offset, width, type) => {
     for (const [left, right] of gaps) {
       if (left >= to) break;

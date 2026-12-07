@@ -1,8 +1,9 @@
 import { roundaboutLayout } from './priority-driving.mjs';
 import { cityBoundary, expansionParks, newStreets, newTrafficLoops, outerNodes, riverSections } from './moscow-layout.mjs';
-import { landmarkParcels, metropolitanLoops, metropolitanNodes, metropolitanParks, metropolitanStreets,
+import { landmarkParcels, metropolitanLabels, metropolitanLoops, metropolitanNodes, metropolitanParks, metropolitanStreets,
   suburbanLoops, suburbanNodes, suburbanStreets } from './greater-moscow.mjs';
 import { parcelIndex, parcelSamples } from './parcels.mjs';
+import { neighborhoodLoops, neighborhoodParks, neighborhoodStreets } from './neighborhood-layout.mjs';
 
 const point = ([x, z]) => ({ x, z });
 const mix = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
@@ -101,12 +102,29 @@ export function makePath(points) {
   return { points, spans, length };
 }
 
-export const streets = entries.map(([id, from, to, half, via]) => {
+function makeStreet([id, from, to, half, via]) {
   const waypoints = [nodes[from], ...via.map(point), nodes[to]];
   const center = half > 6.5 ? 'double' : half >= 4.6 ? 'solid' : null;
-  return { id, from, to, half, center, waypoints, ...makePath(rounded(waypoints, 9)) };
-});
+  const path = makePath(rounded(waypoints, 9));
+  return { id, from, to, half, center, waypoints, ...path,
+    connections: [{ node: from, at: 0 }, { node: to, at: path.length }] };
+}
+
+export const streets = entries.map(makeStreet);
 const streetById = new Map(streets.map((street) => [street.id, street]));
+for (const [id, firstStreet, firstAt, secondStreet, secondAt, half, via] of neighborhoodStreets) {
+  const [from, to] = [[firstStreet, firstAt], [secondStreet, secondAt]].map(([host, at], index) => {
+    const node = `${id}-${index === 0 ? 'a' : 'b'}`;
+    const street = streetById.get(host);
+    nodes[node] = alongPath(street, at);
+    street.connections.push({ node, at });
+    return node;
+  });
+  const street = makeStreet([id, from, to, half, via]);
+  streets.push(street);
+  streetById.set(id, street);
+}
+for (const street of streets) street.connections.sort((a, b) => a.at - b.at);
 
 export const trainingStreet = alongPath(streetById.get('dmitrovskoe'), 77);
 
@@ -140,12 +158,24 @@ export function nearestOnPath(path, p) {
   return best;
 }
 
-export const junctions = Object.entries(nodes).map(([id, pos]) => ({
-  id, ...pos, radius: id === 'circle' ? roundaboutLayout.outer
-    : Math.max(...streets.filter(({ from, to }) => from === id || to === id).map(({ half }) => half)) + (id === 'end' ? 3.2 : 0.48),
-}));
+export function streetArmYaw({ street, at, direction }) {
+  return alongPath(street, at + direction * 0.03).yaw + (direction < 0 ? Math.PI : 0);
+}
+
+const junctionArms = Map.groupBy(streets.flatMap((street) => street.connections.flatMap(({ node, at }, index, connections) =>
+  [-1, 1].flatMap((direction) => {
+    const next = connections[index + direction];
+    return next ? [{ node, street, at, direction, length: Math.abs(next.at - at) }] : [];
+  }))), ({ node }) => node);
+
+export const junctions = Object.entries(nodes).map(([id, pos]) => {
+  const arms = junctionArms.get(id);
+  return { id, ...pos, arms, radius: id === 'circle' ? roundaboutLayout.outer
+    : Math.max(...arms.map(({ street }) => street.half)) + (id === 'end' ? 3.2 : 0.48) };
+});
 
 export const perimeter = cityBoundary.map(point);
+const mkadOutline = streets.filter(({ id }) => id.startsWith('mkad-')).flatMap(({ points }) => points.slice(0, -1));
 export const riverBanks = [1, 2].map((side) => riverSections.map((section) => ({ x: section[side], z: section[0] })));
 export const riverOutline = [...riverBanks[0], ...riverBanks[1].toReversed()];
 
@@ -208,6 +238,7 @@ const parkCandidates = [
   { x: -124, z: 185, width: 38, depth: 38, yaw: -0.14, type: 'square' },
   ...expansionParks,
   ...metropolitanParks,
+  ...neighborhoodParks,
 ];
 
 const cellSize = 24;
@@ -252,14 +283,17 @@ export function roadDistance(p) {
   return Math.max(edge, roundaboutLayout.inner - lengthBetween(p, roundaboutOrigin));
 }
 
-export function withinDistrict({ x, z }) {
+function insideOutline({ x, z }, outline) {
   let inside = false;
-  for (const [i, a] of perimeter.entries()) {
-    const b = perimeter[(i + 1) % perimeter.length];
+  for (const [i, a] of outline.entries()) {
+    const b = outline[(i + 1) % outline.length];
     if ((a.z > z) !== (b.z > z) && x < a.x + (b.x - a.x) * (z - a.z) / (b.z - a.z)) inside = !inside;
   }
   return inside;
 }
+
+export const withinDistrict = (pose) => insideOutline(pose, perimeter);
+export const insideMkad = (pose) => insideOutline(pose, mkadOutline);
 
 export function plotIsClear(plot, roadMargin = 3.1) {
   return parcelSamples(plot).every((p) => withinDistrict(p) && roadDistance(p) > roadMargin && riverDistance(p) > 2.4);
@@ -487,6 +521,13 @@ function buildDistrictBlocks() {
   const masonry = ['BrickFront', 'LimestoneFront', 'RedBrickCourt', 'PanelOchre'];
   const residential = ['PanelOchre', 'PanelCream', 'PanelMint', 'ApartmentSand', 'ApartmentPale'];
   const business = ['PanelCream', 'ApartmentSand', 'ApartmentPale', 'OfficeSilver', 'OfficeBlue'];
+  const buildingAt = (point) => {
+    const cluster = Math.hypot(point.x - 315, point.z - 64) < 225
+      || Math.hypot(point.x - 935, point.z - 180) < 240
+      || Math.hypot(point.x + 755, point.z - 885) < 150;
+    const choices = cluster ? business : Math.hypot(point.x, point.z) < 465 ? masonry : residential;
+    return choices[Math.floor(random() * choices.length)];
+  };
   for (const row of [0, 1, 2]) {
     for (const street of streets) {
       if (street.id.includes('bridge') || street.id.startsWith('circle')) continue;
@@ -497,15 +538,23 @@ function buildDistrictBlocks() {
           const point = alongPath(street, at);
           const radius = Math.hypot(point.x, point.z);
           if (row === 2 && radius < 440) continue;
-          const cluster = Math.hypot(point.x - 315, point.z - 64) < 225
-            || Math.hypot(point.x - 935, point.z - 180) < 240
-            || Math.hypot(point.x + 755, point.z - 885) < 150;
-          const choices = cluster ? business : radius < 465 ? masonry : residential;
-          const model = choices[Math.floor(random() * choices.length)];
           const width = (radius < 465 ? 12 : 16) + random() * 9;
           const depth = gap * 0.76 + random() * 7;
           const setback = (ring ? 15 : 4.25) + row * 28 + random() * 2.7;
-          place(urban(model, { ...offsetFrom(point, side * (street.half + width / 2 + setback), 0), yaw: point.yaw }, width, depth));
+          place(urban(buildingAt(point), { ...offsetFrom(point, side * (street.half + width / 2 + setback), 0), yaw: point.yaw }, width, depth));
+        }
+      }
+    }
+  }
+  // Street fronts take precedence, then fill the unoccupied interior of each neighborhood.
+  for (let x = districtBounds.minX + 64; x < districtBounds.maxX; x += 94) {
+    for (let z = districtBounds.minZ + 64; z < districtBounds.maxZ; z += 94) {
+      const tile = { x, z, yaw: Math.round(Math.atan2(x, z) * 4) / 4 + (random() - 0.5) * 0.28 };
+      for (const side of [-31, 0, 31]) {
+        for (const along of [-31, 0, 31]) {
+          const point = offsetFrom(tile, side + (random() - 0.5) * 8, along + (random() - 0.5) * 8);
+          if (riverDistance(point) <= 8 || (!insideMkad(point) && !metropolitanLabels.some((label) => lengthBetween(label, point) < 460))) continue;
+          place(urban(buildingAt(point), { ...point, yaw: tile.yaw }, 15 + random() * 8, 18 + random() * 9), 4.1, 1.75);
         }
       }
     }
@@ -536,13 +585,33 @@ function districtLoop(ids) {
       origin = position;
     }
     if (position !== street.from && position !== street.to) throw new Error(`Разрыв маршрута у улицы ${id}`);
-    stations.add(position);
+    for (const { node } of street.connections) stations.add(node);
     const reversed = street.to === position;
     position = reversed ? street.from : street.to;
     return (reversed ? [...street.waypoints].reverse() : street.waypoints).slice(0, -1);
   });
   if (position !== origin) throw new Error(`Маршрут от улицы ${ids[0]} не замкнут`);
   return { ...makePath(rounded(vertices, 8.8, true)), stations };
+}
+
+function neighborhoodLoop(ids) {
+  const vertices = ids.flatMap((from, i) => {
+    const to = ids[(i + 1) % ids.length];
+    const arms = junctionArms.get(from);
+    const arm = arms.find(({ street, at, direction }) => {
+      const current = street.connections.findIndex((connection) => connection.at === at);
+      return street.connections[current + direction]?.node === to;
+    });
+    if (!arm) throw new Error(`Разрыв местного маршрута между ${from} и ${to}`);
+    const { street, at, direction, length } = arm;
+    const end = at + length * direction;
+    const low = Math.min(at, end);
+    const high = Math.max(at, end);
+    const between = street.spans.filter(({ start }) => start > low + 0.08 && start < high - 0.08)
+      .map(({ from }) => from);
+    return [alongPath(street, at), ...(direction < 0 ? between.reverse() : between)];
+  });
+  return { ...makePath(rounded(vertices, 6, true)), stations: new Set(ids) };
 }
 
 const originalTrafficLoops = [
@@ -557,9 +626,10 @@ const originalTrafficLoops = [
   ['upper-terrace', 'marina-drive', 'marina-link', 'north-promenade', 'quay-approach', 'library', 'campus-lane'],
 ];
 export const urbanTrafficRouteCount = originalTrafficLoops.length;
-export const trafficRoutes = [...originalTrafficLoops, ...newTrafficLoops, ...suburbanLoops, ...metropolitanLoops].map(districtLoop);
-export const tramRoute = trafficRoutes.find(({ stations }) => stations.size === 4
-  && ['innerNorthBank', 'innerNorth', 'outerNorth', 'outerNorthBank'].every((node) => stations.has(node)));
+export const trafficRoutes = [...[...originalTrafficLoops, ...newTrafficLoops, ...suburbanLoops, ...metropolitanLoops].map(districtLoop),
+  ...neighborhoodLoops.map(neighborhoodLoop)];
+export const tramRoute = trafficRoutes.find(({ stations }) =>
+  ['innerNorthBank', 'innerNorth', 'outerNorth', 'outerNorthBank'].every((node) => stations.has(node)));
 export const tramStops = [['garden-north', 48, 1], ['garden-north', 191, 1], ['belt-north', 148, -1]]
   .map(([id, along, direction]) => {
     const street = streetById.get(id);

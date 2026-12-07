@@ -1,4 +1,4 @@
-import { alongPath, junctions, obstructionAt, riverDistance, roadDistance, streets, surfaceAt } from './district.mjs';
+import { alongPath, junctions, obstructionAt, riverDistance, roadDistance, streetArmYaw, surfaceAt } from './district.mjs';
 import { normalStoppingDistance, roadGrip } from './braking.mjs';
 import { measure, project } from './simulation.mjs';
 
@@ -11,8 +11,6 @@ const settings = {
   northBridgeEast: { main: 'northern-bridge', secondary: 'yield' },
 };
 
-const incidentStreets = new Map(junctions.map(({ id }) =>
-  [id, streets.filter(({ from, to }) => from === id || to === id)]));
 const flashingSeconds = 3;
 const yellowSeconds = 3;
 const clearanceSeconds = 5;
@@ -20,23 +18,24 @@ const readySeconds = 2;
 const slotLength = (site) => site.greenSeconds + yellowSeconds + clearanceSeconds;
 const wrap = (time, duration) => ((time % duration) + duration) % duration;
 
-function incomingArm(node, street) {
-  const out = street.from === node.id;
-  const edge = out ? street.spans[0] : street.spans.at(-1);
-  const inward = (yaw) => Math.atan2(Math.sin(yaw + (out ? Math.PI : 0)), Math.cos(yaw + (out ? Math.PI : 0)));
-  const yaw = inward(edge.yaw);
+function incomingArm(node, arm) {
+  const { street, at, direction, length } = arm;
+  const inward = (yaw) => Math.atan2(Math.sin(yaw + (direction > 0 ? Math.PI : 0)), Math.cos(yaw + (direction > 0 ? Math.PI : 0)));
+  const yaw = streetArmYaw(arm) + Math.PI;
+  const edge = street.spans.find(({ start, span }) => at + direction * 0.03 > start && at + direction * 0.03 < start + span);
+  const straight = direction > 0 ? edge.start + edge.span - at : at - edge.start;
   const half = street.half;
   const first = node.id === 'circle' ? node.radius + 2.3 : Math.max(5.5, Math.min(9, node.radius + 0.6));
-  const last = Math.min(street.length * 0.47, first + 45);
+  const last = Math.min(length * 0.47, first + 45);
   for (let distance = first; distance <= last; distance += 0.5) {
-    const point = alongPath(street, out ? distance : street.length - distance);
+    const point = alongPath(street, at + direction * distance);
     const lineOrigin = { ...point, yaw: inward(point.yaw) };
     const pole = project(lineOrigin, half + 0.7, 0);
     if (surfaceAt(pole).type !== 'sidewalk' || obstructionAt(pole, 0.5) || riverDistance(pole) < 1.8) continue;
     if ([0.26, half * 0.5, half - 0.27].some((side) => roadDistance(project(lineOrigin, side, 0)) > -0.02)) continue;
     if ([half + 0.36, half + 0.7].some((side) => surfaceAt(project(lineOrigin, side, -1)).type === 'road')) continue;
     const origin = { ...project(lineOrigin, 0, distance), yaw: lineOrigin.yaw };
-    return { street, origin, lineOrigin, approach: yaw, line: -distance, straight: edge.span, half };
+    return { street, origin, lineOrigin, approach: yaw, line: -distance, straight, half };
   }
   throw new Error(`У перекрёстка ${node.id} нет места для светофора на улице ${street.id}.`);
 }
@@ -56,9 +55,9 @@ function groupApproaches(arms, primary, roundabout) {
   return groups;
 }
 
-export const controlledJunctions = junctions.filter(({ id }) => incidentStreets.get(id).length >= 3).map((node, index) => {
+export const controlledJunctions = junctions.filter(({ arms }) => arms.length >= 3).map((node, index) => {
   const { main, boxed, offset, secondary } = settings[node.id] ?? {};
-  const arms = incidentStreets.get(node.id).map((street) => incomingArm(node, street));
+  const arms = node.arms.map((arm) => incomingArm(node, arm));
   const primary = arms.find(({ street }) => street.id === main) ?? arms.reduce((a, b) => a.half >= b.half ? a : b);
   const roundabout = node.id === 'circle';
   const groups = groupApproaches(arms, primary, roundabout);

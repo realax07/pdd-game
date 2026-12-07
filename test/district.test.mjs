@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { alongPath, bankSegments, blocks, bridgeDecks, landmarks, obstructionAt, parks, perimeter, plotIsClear,
+import { alongPath, bankSegments, blocks, bridgeDecks, insideMkad, junctions, landmarks, obstructionAt, parks, perimeter, plotIsClear,
   riverDistance, roadDistance, roundaboutOrigin, sidewalkWidth, streets, surfaceAt, trafficRoutes, withinDistrict } from '../game/district.mjs';
 import { metropolitanLabels, metropolitanStreets } from '../game/greater-moscow.mjs';
+import { neighborhoodStreets } from '../game/neighborhood-layout.mjs';
 import { markingStrip, roadMarkings } from '../game/road-markings.mjs';
 import { advanceCar, episodeVehicle, makeEpisode, measure, project, signalLights, startCar, tickEpisode, toggleLights, trainingOrigin } from '../game/simulation.mjs';
 import { advanceTraffic, createTraffic, mergeIntoTraffic, scriptedTraffic, trafficPose } from '../game/traffic.mjs';
@@ -97,13 +98,13 @@ test('улицы разной ширины соединены с поворот�
 test('МКАД, проспекты и старые кварталы соединены, все мосты проезжаются по своим полосам', () => {
   const connected = new Set(['market']);
   for (const node of connected) {
-    for (const { from, to } of streets) {
-      if (from === node) connected.add(to);
-      if (to === node) connected.add(from);
+    for (const { at, street, direction } of junctions.find(({ id }) => id === node).arms) {
+      const current = street.connections.findIndex((connection) => connection.at === at);
+      connected.add(street.connections[current + direction].node);
     }
   }
-  assert.ok(streets.every(({ from, to }) => connected.has(from) && connected.has(to)));
-  assert.ok(streets.reduce((total, street) => total + street.length, 0) > 70_000);
+  assert.ok(junctions.every(({ id }) => connected.has(id)));
+  assert.ok(streets.reduce((total, street) => total + street.length, 0) > 100_000);
   const bridges = bridgeDecks();
   assert.equal(bridges.length, 16);
   const { asphalt } = buildRoadPolygons();
@@ -123,6 +124,35 @@ test('МКАД, проспекты и старые кварталы соедин
   }
   assert.equal(surfaceAt({ x: 198, z: 1 }).type, 'water');
   assert.equal(obstructionAt({ x: 198, z: 1 }), 'riverbank');
+});
+
+test('местные улицы разветвляют сеть внутри МКАД, застройка заполняет пространство между проспектами', () => {
+  const localIds = new Set(neighborhoodStreets.map(([id]) => id));
+  assert.ok(localIds.size >= 100);
+  const { asphalt } = buildRoadPolygons();
+  for (const street of streets.filter(({ id }) => localIds.has(id))) {
+    for (let at = 5; at < street.length - 4; at += 16) {
+      const center = alongPath(street, at);
+      for (const side of [-1.8, 1.8]) {
+        const lane = project(center, side, 0);
+        assert.ok(insideMkad(lane), street.id);
+        assert.ok(contains(asphalt, lane), street.id);
+        assert.equal(obstructionAt(lane, 1), null, street.id);
+      }
+    }
+  }
+  const blocksByArea = parcelIndex(85);
+  for (const block of blocks) blocksByArea.add(block);
+  let land = 0;
+  let built = 0;
+  for (let x = -1730; x < 1760; x += 44) {
+    for (let z = -1560; z < 1610; z += 44) {
+      if (!insideMkad({ x, z }) || riverDistance({ x, z }) < 3) continue;
+      land++;
+      if (blocksByArea.intersects({ x, z, width: 76, depth: 76 })) built++;
+    }
+  }
+  assert.ok(built / land > 0.98);
 });
 
 test('новые районы за МКАД связаны с городской сетью и застроены многоэтажными кварталами', () => {

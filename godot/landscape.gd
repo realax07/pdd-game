@@ -8,7 +8,7 @@ static func populate(city: Node3D) -> void:
 	var meshes := {}
 	for source in [Props, UrbanBuildings]:
 		var models: Node = source.instantiate()
-		for model: MeshInstance3D in models.get_children():
+		for model: MeshInstance3D in models.find_children("*", "MeshInstance3D", true, false):
 			meshes[String(model.name)] = model.mesh
 		models.free()
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { alongPath, junctions, obstructionAt, streets, surfaceAt } from '../game/district.mjs';
+import { alongPath, junctions, obstructionAt, surfaceAt } from '../game/district.mjs';
 import { createEventPlanner } from '../game/free-events.mjs';
 import { approachOf, controlledJunctions, createJunctionObserver, createJunctionSignals, junctionLamp, junctionSignal, trafficControl } from '../game/junction-control.mjs';
 import { supportsFreeEvent } from '../game/road-sites.mjs';
@@ -18,12 +18,12 @@ function carAt(arm, along, speed = 5, side = 1.8) {
 }
 
 test('у каждого пересечения сети есть светофор и стоп-линия на всех входящих дорогах', () => {
-  const expected = junctions.filter(({ id }) => streets.filter(({ from, to }) => id === from || id === to).length >= 3);
+  const expected = junctions.filter(({ arms }) => arms.length >= 3);
   assert.deepEqual(controlledJunctions.map(({ node }) => node), expected.map(({ id }) => id));
   const armIDs = new Set();
   for (const site of controlledJunctions) {
-    const incident = streets.filter(({ from, to }) => site.node === from || site.node === to);
-    assert.deepEqual(site.approaches.map(({ street }) => street), incident);
+    const incident = expected.find(({ id }) => id === site.node).arms;
+    assert.deepEqual(site.approaches.map(({ street }) => street), incident.map(({ street }) => street));
     for (const arm of site.approaches) {
       const { id, origin, half, line } = arm;
       assert.ok(!armIDs.has(id));
