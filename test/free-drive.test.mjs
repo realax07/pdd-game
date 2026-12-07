@@ -7,7 +7,7 @@ import { createDrivingCoach } from '../game/driving-coach.mjs';
 import { createEventPlanner } from '../game/free-events.mjs';
 import { roadMarkings } from '../game/road-markings.mjs';
 import { freeEvents, roadSites, siteApproaches, siteClearance, siteTypes, supportsFreeEvent } from '../game/road-sites.mjs';
-import { episodeActor, makeEpisode, project, railState, startCar, tickEpisode, trainingOrigin } from '../game/simulation.mjs';
+import { advanceCar, episodeActor, makeEpisode, project, railState, startCar, tickEpisode, toggleEngine, trainingOrigin } from '../game/simulation.mjs';
 import { createTraffic } from '../game/traffic.mjs';
 import { footprint, footprintsOverlap } from '../game/vehicle-collision.mjs';
 import { createResidentialObserver, insideResidentialZone } from '../game/residential-driving.mjs';
@@ -159,6 +159,57 @@ test('маршрут мимо жилой зоны ведёт через общи
   assert.equal(drive(first, -1), null);
   assert.equal(drive(second, -1), null);
   assert.deepEqual(drive(second, 1).violations, ['decision']);
+});
+
+test('стоянка с двигателем считается после пяти минут и записывается один раз за стоянку', () => {
+  for (const [area, inside, expected] of [
+    [residentialZones[0], roadCar(residentialZones[0].origin, 1.8, -27, 0), 'drive-residential-idle-parking'],
+    [courtyardExits[0], roadCar(courtyardExits[0].origin, 1.4, -27, 0), 'drive-courtyard-idle-parking'],
+    ...residentialRoutes.map((route) => [route.gates[0], roadCar(route.parking, 0, 0, 0),
+      route.signed ? 'drive-residential-idle-parking' : 'drive-courtyard-idle-parking']),
+  ]) {
+    const records = [];
+    const coach = createDrivingCoach((id) => records.push(id));
+    coach(roadCar(area.origin, 1.4, area.boundary - 0.4, 0), [], 350);
+    const ahead = { ...inside, ...project(inside, 0, 5), model: 'sedan' };
+    coach(inside, [ahead], 350);
+    coach(inside, [], 300);
+    assert.deepEqual(records, []);
+    coach(inside, [], 0.1);
+    coach(inside, [], 120);
+    assert.deepEqual(records, [expected]);
+    coach({ ...inside, speed: 0.5 }, [], 0.1);
+    coach({ ...inside, engineRunning: false }, [], 350);
+    coach(inside, [], 1.5);
+    assert.deepEqual(records, [expected]);
+    coach({ ...inside, speed: 1 }, [], 0.1);
+    coach(inside, [], 301);
+    assert.deepEqual(records, [expected, expected]);
+  }
+});
+
+test('бортовое управление выключает тягу, а упражнение оценивает двигатель по истечении времени', () => {
+  const scenarioId = 'residential-idle-parking';
+  const origin = trainingOrigin(scenarioId);
+  const pose = startCar(origin, 0, 0);
+  const attempt = () => makeEpisode({ id: 'idle-parking', scenarioId, origin, seed: 1 });
+  const correct = attempt();
+  assert.equal(tickEpisode(correct, pose, 7), null);
+  assert.equal(toggleEngine(pose), true);
+  advanceCar(pose, { gas: true }, 0.1);
+  advanceCar(pose, { reverse: true }, 0.1);
+  assert.equal(pose.speed, 0);
+  assert.equal(tickEpisode(correct, pose, 8), null);
+  assert.equal(tickEpisode(correct, pose, 0.1).outcome, 'passed');
+  const incorrect = attempt();
+  assert.equal(toggleEngine(pose), true);
+  assert.equal(tickEpisode(incorrect, pose, 15), null);
+  assert.deepEqual(tickEpisode(incorrect, pose, 0.1).violations, ['decision']);
+  advanceCar(pose, { gas: true }, 0.1);
+  assert.ok(pose.speed > 0.1);
+  assert.equal(toggleEngine(pose), false);
+  assert.equal(pose.engineRunning, true);
+  assert.equal(tickEpisode(attempt(), { ...pose, speed: 1 }, 0.1).outcome, 'aborted');
 });
 
 test('выделенная полоса занимает только одну сторону улицы и имеет прерывистый участок у поворота', () => {

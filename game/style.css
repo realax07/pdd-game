@@ -204,7 +204,7 @@ details summary small { display: block; padding-left: 16px; color: var(--muted);
 .hazard span { color: #f0ba9e; font-size: 1.14rem; line-height: 1; }
 .hazard[aria-pressed='true'] { border-color: #b87961; }
 .hazard.lit span { color: #ffb06c; text-shadow: 0 0 6px #fc794eab; }
-#headlights[aria-pressed='true'] { border-color: #6f958a; color: var(--accent); }
+#headlights[aria-pressed='true'], #engine[aria-pressed='true'] { border-color: #6f958a; color: var(--accent); }
 .surface-status { position: absolute; left: max(16px, 2.6vw); bottom: 15.5vh; padding: 7px 10px; background: #19272be9; color: #f5ce99; border: 1px solid #a58a6770; border-radius: 8px; font-size: 0.875rem; }
 .driving-warning { position: absolute; right: max(16px, 2.6vw); top: max(108px, 15vh); max-width: min(318px, 42vw); padding: 10px 13px; background: #241f1aec; color: #ffe2b0; border: 1px solid #a58a67; border-radius: 9px; font-size: 0.9rem; }
 .driving-warning strong, .driving-warning span { display: block; }

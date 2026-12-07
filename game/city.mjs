@@ -314,7 +314,7 @@ export async function createWorld(canvas, citySignal = junctionSignal) {
     });
     bridge.snapshot = JSON.stringify({
       car, vehicles, interior, pedestrian, markers: [...visibleMarkers, ...markers.values()], wet, time,
-      crowdActive: driving || menu, audio: { active: driving, speed: pose.speed ?? 0, throttle,
+      crowdActive: driving || menu, audio: { active: driving, engineRunning: pose.engineRunning !== false, speed: pose.speed ?? 0, throttle,
         signaling: Boolean(player?.hazards || player?.indicator) },
       skidFront: Boolean(player?.skidFront), skidRear: Boolean(player?.skidRear),
       camera: [eye.x, eyeY, eye.z, target.x, targetY, target.z, menu ? 'menu' : view],

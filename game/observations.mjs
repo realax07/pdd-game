@@ -80,6 +80,14 @@ export const observations = Object.fromEntries([
     rules: ['17.2', '17.4'], reason: 'Запрет сквозного проезда действует и на дворовой территории без знаков жилой зоны.',
   },
   {
+    id: 'drive-residential-idle-parking', title: 'Стоянка с работающим двигателем в жилой зоне', outcome: 'failed', practice: 'residential-idle-parking',
+    rules: ['17.2'], reason: 'Автомобиль стоял в жилой зоне дольше пяти минут с работающим двигателем.',
+  },
+  {
+    id: 'drive-courtyard-idle-parking', title: 'Стоянка с работающим двигателем во дворе', outcome: 'failed', practice: 'residential-idle-parking',
+    rules: ['17.2', '17.4'], reason: 'Во дворах действуют те же требования к стоянке, что и в жилых зонах.',
+  },
+  {
     id: 'drive-unlit', title: 'Движение днём без света', outcome: 'failed', practice: 'running-lights',
     rules: ['19.5'], reason: 'Вы ехали с выключенным ближним светом. Днём автомобиль обозначают ближним светом или дневными ходовыми огнями.',
   },

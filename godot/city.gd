@@ -181,7 +181,8 @@ func _process(delta: float) -> void:
 	_walkers.advance(delta if state.get("crowdActive", true) else 0.0, _camera.position)
 	var audio: Dictionary = state.get("audio", {})
 	_vehicle_audio.update_sound(audio.get("active", false) and _bridge.audioAllowed(), audio.get("speed", 0.0),
-		audio.get("throttle", false), audio.get("signaling", false), bool(state.car[9] or state.car[10]), state.interior, delta)
+		audio.get("throttle", false), audio.get("signaling", false), bool(state.car[9] or state.car[10]), state.interior, delta,
+		audio.get("engineRunning", true))
 	if (state.skidFront or state.skidRear) and not state.interior:
 		var wheels: Array = _player.parts.get("FrontWheel", []) if state.skidFront else []
 		if state.skidRear:

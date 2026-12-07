@@ -8,7 +8,7 @@ import { controlledCrossingLine, crossingActor, crossingSignal, evaluateCrossing
 import { defaultVehicle } from './vehicles.mjs';
 import { controlledJunctions, updateJunctionApproach } from './junction-control.mjs';
 import { busLanes, updateBusLane } from './bus-lanes.mjs';
-import { checkResidentialDriving, residentialActor, updateResidentialVisit } from './residential-driving.mjs';
+import { checkResidentialDriving, parkingSeconds, residentialActor, updateParking, updateResidentialVisit } from './residential-driving.mjs';
 import { emergencyDeceleration, emergencyPressureRate, handbrakeDeceleration, handbrakePressureRate,
   normalDeceleration, normalStoppingDistance, roadGrip, servicePressureRate } from './braking.mjs';
 
@@ -31,7 +31,13 @@ export function measure(origin, point) {
 export function startCar(origin = START, distance = 32, side = 1.8, lowBeam = true, vehicle = defaultVehicle) {
   const spawn = project(origin, side, -distance);
   return { ...spawn, y: surfaceAt(spawn).y, pitch: 0, yaw: origin.yaw, speed: 0, steer: 0, slip: 0, skidding: false,
-    indicator: null, hazards: false, lowBeam, bump: null, surface: 'road', vehicle, length: vehicle.length, width: vehicle.width };
+    indicator: null, hazards: false, engineRunning: true, lowBeam, bump: null, surface: 'road', vehicle, length: vehicle.length, width: vehicle.width };
+}
+
+export function toggleEngine(car) {
+  if (Math.abs(car.speed) > 0.1) return false;
+  car.engineRunning = car.engineRunning === false;
+  return true;
 }
 
 export function toggleLights(car, light) {
@@ -101,9 +107,11 @@ export function advanceCar(car, input, dt, nearby = [], move = referenceMotion) 
   const onRoad = current.type === 'road';
   const surfaceLimit = onRoad ? 25 : current.type === 'sidewalk' ? 8.5 : 5.8;
   const vehicle = car.vehicle ?? defaultVehicle;
+  const engineRunning = car.engineRunning !== false;
+  const gas = engineRunning && Boolean(input.gas);
   const wheelGrips = wheelSurfaces(car, vehicle).map(({ type }) => roadGrip(type, input.wet));
   const initialSpeed = car.speed;
-  const reverseHeld = Boolean(input.reverse && !input.gas);
+  const reverseHeld = Boolean(input.reverse && !gas);
   car.reverseBraking = reverseHeld && (car.reverseHeld ? car.reverseBraking : initialSpeed > 0);
   car.reverseHeld = reverseHeld;
   const nextMotion = move({
@@ -112,7 +120,7 @@ export function advanceCar(car, input, dt, nearby = [], move = referenceMotion) 
     acceleration: vehicle.acceleration, pressure: car.brakePressure ?? 0,
     rearLateralSpeed: car.rearLateralSpeed ?? 0, wheelGrips, grip: roadGrip(current.type, input.wet),
     limit: Math.min(surfaceLimit, input.speedLimit ?? 25),
-    gas: Boolean(input.gas), reverse: reverseHeld && !car.reverseBraking, brake: Boolean(input.brake || car.reverseBraking),
+    gas, reverse: engineRunning && reverseHeld && !car.reverseBraking, brake: Boolean(input.brake || car.reverseBraking),
     emergency: Boolean(input.emergency), handbrake: Boolean(input.handbrake), left: Boolean(input.left), right: Boolean(input.right),
   });
   const yaw = car.yaw + nextMotion.turn;
@@ -154,6 +162,7 @@ export function trainingOrigin(id) {
   if (id === 'residential-exit') return residentialZones[0].origin;
   if (id === 'courtyard-exit-drive') return courtyardExits[0].origin;
   if (id === 'residential-shortcut-drive') return residentialRoutes[0].origin;
+  if (id === 'residential-idle-parking') return residentialRoutes[0].parking;
   if (id === 'bus-lane-turn') return busLanes[0].origin;
   if (['rail-crossing', 'unbarred-rail', 'rail-queue'].includes(id)) {
     const freight = streets.find(({ id }) => id === 'freight-avenue');
@@ -179,6 +188,7 @@ export function makeEpisode({ id, scenarioId, origin, seed, site, direction, roa
   if (!site && scenarioId === 'courtyard-exit-drive') site = courtyardExits[0];
   const practiceRoute = scenarioId === 'residential-shortcut-drive' ? residentialRoutes[0] : null;
   if (practiceRoute) site = practiceRoute.gates[0];
+  if (scenarioId === 'residential-idle-parking') site = residentialRoutes[0].gates[0];
   const busLane = scenarioId === 'bus-lane-turn' ? busLanes[0] : null;
   if (busLane) {
     site = controlledJunctions.find(({ node }) => node === busLane.node);
@@ -322,6 +332,18 @@ export function tickEpisode(episode, car, dt, traffic, activeSignal) {
   const { scenario, origin, variant } = episode;
   const { along, side } = measure(origin, car);
   episode.elapsed += dt;
+  if (scenario.id === 'residential-idle-parking') {
+    episode.shown = true;
+    episode.seconds += dt;
+    if (Math.abs(car.speed) > 0.35 || Math.hypot(along, side) > 1.2) return episodeResult(episode, 'aborted');
+    const parking = episode.parking ??= {};
+    if (updateParking(parking, car, dt * 20)) {
+      episode.violations.add('decision');
+      return episodeResult(episode, 'failed');
+    }
+    if (parking.stopped > parkingSeconds && car.engineRunning === false) return episodeResult(episode, 'passed');
+    return null;
+  }
   if (episode.practiceRoute) {
     const route = episode.practiceRoute;
     episode.shown = true;

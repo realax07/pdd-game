@@ -19,13 +19,21 @@ func _ready() -> void:
 	_idle.stream = Idle
 	_loaded.stream = Load
 
-func update_sound(active: bool, speed: float, throttle: bool, signaling: bool, lit: bool, interior: bool, delta: float) -> void:
+func update_sound(active: bool, speed: float, throttle: bool, signaling: bool, lit: bool, interior: bool, delta: float, engine_running: bool = true) -> void:
 	if not active:
+		_indicator.stop()
+		_signal_active = false
+	elif (signaling and (not _signal_active or lit != _flash)) or (_signal_active and not signaling):
+		_indicator.stream = Tick if signaling and lit else Tock
+		_indicator.volume_db = -12.0 if interior else -17.0
+		_indicator.play()
+	if active:
+		_signal_active = signaling
+		_flash = lit
+	if not active or not engine_running:
 		if _idle.playing:
 			_idle.stop()
 			_loaded.stop()
-		_indicator.stop()
-		_signal_active = false
 		_rpm = 0.0
 		_load = 0.0
 		return
@@ -54,9 +62,3 @@ func update_sound(active: bool, speed: float, throttle: bool, signaling: bool, l
 	if not _idle.playing:
 		_idle.play()
 		_loaded.play()
-	if (signaling and (not _signal_active or lit != _flash)) or (_signal_active and not signaling):
-		_indicator.stream = Tick if signaling and lit else Tock
-		_indicator.volume_db = -12.0 if interior else -17.0
-		_indicator.play()
-	_signal_active = signaling
-	_flash = lit

@@ -9,7 +9,7 @@ import { createJunctionSignals } from './junction-control.mjs';
 import { roadSites, siteApproaches } from './road-sites.mjs';
 import { defaultVehicle, validPaint, vehicleById, vehicles } from './vehicles.mjs';
 import {
-  advanceCar, episodeResult, makeEpisode, measure, objective, signalLights, START, startCar, tickEpisode, toggleLights, trainingOrigin,
+  advanceCar, episodeResult, makeEpisode, measure, objective, signalLights, START, startCar, tickEpisode, toggleEngine, toggleLights, trainingOrigin,
 } from './simulation.mjs';
 
 const railPractice = { 'rail-crossing': 'gatedRail', 'unbarred-rail': 'openRail', 'rail-queue': 'gatedRail' };
@@ -70,7 +70,7 @@ const layout = `
     <div id="driving-warning" class="driving-warning" role="status" hidden><strong id="warning-text"></strong><span id="warning-rules"></span></div>
     <div class="bottom-hud">
       <div class="instruments"><button id="left-lamp" class="turn-lamp" data-action="left" aria-label="Левый поворотник" aria-keyshortcuts="Q" aria-pressed="false" title="Левый поворотник (Q)">◀</button><div class="speed"><output id="speed">0</output><span>км/ч</span></div><button id="right-lamp" class="turn-lamp" data-action="right" aria-label="Правый поворотник" aria-keyshortcuts="E" aria-pressed="false" title="Правый поворотник (E)">▶</button></div>
-      <div class="drive-buttons"><button id="hazard" class="button button-dark hazard" data-action="hazards" aria-keyshortcuts="H" aria-pressed="false"><span aria-hidden="true">△</span> Аварийка <kbd>H</kbd></button><button id="headlights" class="button button-dark" data-action="headlights" aria-keyshortcuts="L" aria-pressed="true">Ближний свет <kbd>L</kbd></button><button class="button button-dark" data-action="camera">Камера <kbd>C</kbd></button><button class="button button-dark" data-action="controls">Управление</button></div>
+      <div class="drive-buttons"><button id="hazard" class="button button-dark hazard" data-action="hazards" aria-keyshortcuts="H" aria-pressed="false"><span aria-hidden="true">△</span> Аварийка <kbd>H</kbd></button><button id="headlights" class="button button-dark" data-action="headlights" aria-keyshortcuts="L" aria-pressed="true">Ближний свет <kbd>L</kbd></button><button id="engine" class="button button-dark" data-action="engine" aria-keyshortcuts="I" aria-pressed="true">Двигатель <kbd>I</kbd></button><button class="button button-dark" data-action="camera">Камера <kbd>C</kbd></button><button class="button button-dark" data-action="controls">Управление</button></div>
       <button class="map-area" type="button" data-action="map" aria-label="Карта города" aria-keyshortcuts="M" title="Карта города (M)">
         <canvas id="map" width="156" height="156" aria-hidden="true"></canvas>
       </button>
@@ -714,7 +714,7 @@ export async function mount(root, account, token) {
   }
 
   function controls() {
-    openDialog('controls', `<h2>Управление</h2><dl class="controls-list"><dt>Газ</dt><dd><kbd>W</kbd> <kbd>↑</kbd></dd><dt>Руль</dt><dd><kbd>A</kbd> <kbd>D</kbd> <kbd>←</kbd> <kbd>→</kbd></dd><dt>Рабочий тормоз</dt><dd><kbd>Пробел</kbd></dd><dt>Экстренный тормоз</dt><dd><kbd>B</kbd></dd><dt>Ручник</dt><dd><kbd>V</kbd></dd><dt>Тормоз / задний ход после остановки</dt><dd><kbd>S</kbd> <kbd>↓</kbd></dd><dt>Поворотники</dt><dd><kbd>Q</kbd> <kbd>E</kbd></dd><dt>Аварийная сигнализация</dt><dd><kbd>H</kbd></dd><dt>Ближний свет</dt><dd><kbd>L</kbd></dd><dt>Камера</dt><dd><kbd>C</kbd></dd><dt>Посмотреть в стороны</dt><dd><kbd>Z</kbd> <kbd>X</kbd></dd><dt>Карта города</dt><dd><kbd>M</kbd></dd></dl>
+    openDialog('controls', `<h2>Управление</h2><dl class="controls-list"><dt>Газ</dt><dd><kbd>W</kbd> <kbd>↑</kbd></dd><dt>Руль</dt><dd><kbd>A</kbd> <kbd>D</kbd> <kbd>←</kbd> <kbd>→</kbd></dd><dt>Рабочий тормоз</dt><dd><kbd>Пробел</kbd></dd><dt>Экстренный тормоз</dt><dd><kbd>B</kbd></dd><dt>Ручник</dt><dd><kbd>V</kbd></dd><dt>Тормоз / задний ход после остановки</dt><dd><kbd>S</kbd> <kbd>↓</kbd></dd><dt>Поворотники</dt><dd><kbd>Q</kbd> <kbd>E</kbd></dd><dt>Аварийная сигнализация</dt><dd><kbd>H</kbd></dd><dt>Ближний свет</dt><dd><kbd>L</kbd></dd><dt>Двигатель</dt><dd><kbd>I</kbd></dd><dt>Камера</dt><dd><kbd>C</kbd></dd><dt>Посмотреть в стороны</dt><dd><kbd>Z</kbd> <kbd>X</kbd></dd><dt>Карта города</dt><dd><kbd>M</kbd></dd></dl>
       <p><small>Модели машин адаптированы из <a href="https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5" target="_blank" rel="noopener noreferrer">Generic Passenger Car Pack</a> от Comrade1280 (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>).</small></p>
       <div class="dialog-actions">${primary('resume', 'К поездке')}</div>`);
   }
@@ -765,6 +765,10 @@ export async function mount(root, account, token) {
       toggleLights(car, action);
       if (event.detail) elements.world.focus();
     }
+    else if (action === 'engine' && car) {
+      if (!toggleEngine(car)) toast('Остановитесь, чтобы выключить двигатель.');
+      if (event.detail) elements.world.focus();
+    }
     else if (action === 'pause') pause();
     else if (action === 'map' && car) {
       if (event.detail && !dialog) elements.world.focus();
@@ -796,7 +800,7 @@ export async function mount(root, account, token) {
       };
       const vehicles = world.vehicles();
       advanceCar(car, keys, dt, vehicles, world.motion);
-      throttle = !car.braking && (keys.gas || keys.reverse && car.speed < 0);
+      throttle = car.engineRunning && !car.braking && (keys.gas || keys.reverse && car.speed < 0);
       driveSeconds += dt;
       cooldown = Math.max(0, cooldown - dt);
       const travel = Math.abs(car.speed) * dt;
@@ -842,7 +846,8 @@ export async function mount(root, account, token) {
       elements.hazard.setAttribute('aria-pressed', String(car.hazards));
       elements.hazard.classList.toggle('lit', car.hazards && lights.left);
       elements.headlights.setAttribute('aria-pressed', String(car.lowBeam));
-      const status = [wet && 'Мокрый асфальт', car.skidding && 'Занос', input.has('KeyB') && 'Экстренное торможение',
+      elements.engine.setAttribute('aria-pressed', String(car.engineRunning));
+      const status = [!car.engineRunning && 'Двигатель выключен', wet && 'Мокрый асфальт', car.skidding && 'Занос', input.has('KeyB') && 'Экстренное торможение',
         car.surface === 'sidewalk' && 'Тротуар', car.surface === 'verge' && 'Вне проезжей части'].filter(Boolean).join(' · ');
       elements['surface-status'].hidden = !status;
       elements['surface-status'].textContent = status;
@@ -857,7 +862,7 @@ export async function mount(root, account, token) {
     requestAnimationFrame(runFrame);
   }
 
-  const driveKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space', 'KeyB', 'KeyV', 'KeyQ', 'KeyE', 'KeyH', 'KeyL', 'KeyZ', 'KeyX', 'KeyC', 'KeyM']);
+  const driveKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space', 'KeyB', 'KeyV', 'KeyQ', 'KeyE', 'KeyH', 'KeyL', 'KeyI', 'KeyZ', 'KeyX', 'KeyC', 'KeyM']);
   window.addEventListener('keydown', (event) => {
     if (screen !== 'driving') return;
     if (event.code === 'Escape') {
@@ -892,6 +897,7 @@ export async function mount(root, account, token) {
     if (event.code === 'KeyE') toggleLights(car, 'right');
     if (event.code === 'KeyH') toggleLights(car, 'hazards');
     if (event.code === 'KeyL') toggleLights(car, 'headlights');
+    if (event.code === 'KeyI' && !toggleEngine(car)) toast('Остановитесь, чтобы выключить двигатель.');
   }, true);
   window.addEventListener('keyup', (event) => input.delete(event.code), true);
   window.addEventListener('blur', () => { if (screen === 'driving' && !dialog) pause(); });

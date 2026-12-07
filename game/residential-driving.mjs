@@ -1,6 +1,9 @@
 import { nearestOnPath, residentialAccesses, residentialRoutes } from './district.mjs';
 import { measure, project } from './simulation.mjs';
 
+export const parkingSeconds = 300;
+const parkingAreas = residentialAccesses.filter((zone) => !zone.route || zone === zone.route.gates[0]);
+
 export function insideResidentialZone(zone, pose) {
   if (zone.route) return insideRoute(zone.route, pose);
   return insideAccess(zone, pose);
@@ -17,6 +20,43 @@ function insideRoute(route, pose) {
   return route.gates.every(({ origin, boundary }) => measure(origin, pose).along <= boundary)
     && (nearestOnPath(route.road, pose).distance2 <= route.road.half ** 2
       || nearestOnPath(route.bay, pose).distance2 <= route.bay.half ** 2);
+}
+
+export function updateParking(state, car, dt) {
+  state.stopped = (state.stopped ?? 0) + dt;
+  state.engineOn = car.engineRunning === false ? 0 : (state.engineOn ?? 0) + dt;
+  if (state.stopped <= parkingSeconds || state.engineOn < 2 || state.recorded) return false;
+  state.recorded = true;
+  return true;
+}
+
+export function createResidentialParkingObserver() {
+  let parked;
+  return (car, vehicles, dt) => {
+    if (Math.abs(car.speed) > 0.1) {
+      parked = null;
+      return null;
+    }
+    const zone = parkingAreas.find((candidate) => {
+      const gates = candidate.route?.gates ?? [candidate];
+      return gates.every(({ origin, boundary }) => measure(origin, car).along < boundary - 3.5)
+        && insideResidentialZone(candidate, car);
+    });
+    const queued = zone && vehicles.some((vehicle) => {
+      if (vehicle.kind === 'pedestrian') return false;
+      const { side, along } = measure(car, vehicle);
+      return Math.abs(side) < 1.65 && along > 0 && along < 9;
+    });
+    if (!zone || queued) {
+      parked = null;
+      return null;
+    }
+    if (parked?.zone !== zone || Math.hypot(car.x - parked.x, car.z - parked.z) > 0.7) {
+      parked = { zone, x: car.x, z: car.z };
+    }
+    if (!updateParking(parked, car, dt)) return null;
+    return zone.kind === 'residentialExit' ? 'idle-parking' : 'courtyard-idle-parking';
+  };
 }
 
 function gateCrossing(gate, previous, current) {
