@@ -4,7 +4,7 @@ import { evaluateAdvanced } from './advanced-driving.mjs';
 import { busActor, circleActor, finishingGreenAt, progressPriority } from './priority-driving.mjs';
 import { footprint, footprintsOverlap, movingFootprintsOverlap } from './vehicle-collision.mjs';
 import { barrierAt, evaluateSafety, redYellowSignal, yellowSignal } from './safety-rules.mjs';
-import { controlledCrossingLine, crossingActor, crossingSignal, evaluateCrossing, tramBoarding, tramStopZone } from './crossing-driving.mjs';
+import { controlledCrossingLine, crossingActor, crossingSignal, evaluateCrossing, tramBoarding, tramStopLine } from './crossing-driving.mjs';
 import { defaultVehicle } from './vehicles.mjs';
 import { controlledJunctions, updateJunctionApproach } from './junction-control.mjs';
 import { busLanes, updateBusLane } from './bus-lanes.mjs';
@@ -155,10 +155,13 @@ export function advanceCar(car, input, dt, nearby = [], move = referenceMotion) 
   return car;
 }
 
+const tramPracticeSites = new Map(tramStops.toReversed().map((site) => [site.exercise, site]));
+
 export function trainingOrigin(id) {
   if (id === 'roundabout-drive') return roundaboutOrigin;
   if (id === 'flashing-stop') return flashingStopPractice().approach.origin;
-  if (id === 'tram-boarding') return tramStops[0].origin;
+  const tramStop = tramPracticeSites.get(id);
+  if (tramStop) return { ...tramStop.origin, yaw: tramStop.origin.yaw + (tramStop.direction < 0 ? Math.PI : 0) };
   if (id === 'residential-exit') return residentialZones[0].origin;
   if (id === 'courtyard-exit-drive') return courtyardExits[0].origin;
   if (id === 'residential-shortcut-drive') return residentialRoutes[0].origin;
@@ -183,7 +186,7 @@ export function makeEpisode({ id, scenarioId, origin, seed, site, direction, roa
     site = practice.site;
     direction = practice.approach.direction;
   }
-  if (!site && scenarioId === 'tram-boarding') site = tramStops[0];
+  site ??= tramPracticeSites.get(scenarioId);
   if (!site && scenarioId === 'residential-exit') site = residentialZones[0];
   if (!site && scenarioId === 'courtyard-exit-drive') site = courtyardExits[0];
   const practiceRoute = scenarioId === 'residential-shortcut-drive' ? residentialRoutes[0] : null;
@@ -390,7 +393,7 @@ export function tickEpisode(episode, car, dt, traffic, activeSignal) {
   const residential = episode.site?.access;
   const startOfExercise = residential || scenario.id === 'emergency-stop' ? -45 : episode.free ? -40 : -26;
   if (!episode.shown && (!episode.free || Math.cos(origin.yaw - car.yaw) > 0.9) && along >= startOfExercise && along < 0 && side > 0 && side < 7.5) {
-    if (scenario.id === 'tram-boarding' && (along + (car.length ?? 4.4) / 2 >= tramStopZone.start
+    if (episode.site?.kind === 'tramStop' && (along + (car.length ?? 4.4) / 2 >= tramStopLine(episode.site)
       || traffic && !traffic.some((actor) => actor.atStop === episode.site.id))) return episodeResult(episode, 'aborted');
     episode.shown = true;
     episode.startedInLane = side;
@@ -421,13 +424,13 @@ export function tickEpisode(episode, car, dt, traffic, activeSignal) {
       if (Math.abs(car.speed) > 0.08) episode.violations.add('pedestrian');
     } else episode.pedestrianTime = time;
   }
-  if (scenario.id === 'tram-boarding') {
+  if (episode.site?.kind === 'tramStop') {
     const time = (episode.boardingTime ?? 0) + dt;
     const { passenger, inRoad } = tramBoarding(episode, time);
     const next = { ...project(origin, passenger.side, passenger.along), yaw: passenger.yaw, length: 0.43, width: 0.43 };
     if (inRoad && footprintsOverlap(footprint(next, 0.06), footprint(car))) {
       episode.boardingTime ??= 0;
-      if (Math.abs(car.speed) > 0.08 && car.surface !== 'sidewalk') episode.violations.add('passenger');
+      episode.violations.add('passenger');
     } else episode.boardingTime = time;
   }
   let vehicleBlocked;
@@ -547,7 +550,7 @@ export function objective(episode) {
   if (episode.free && episode.junctionExercise && !episode.shown) {
     return 'Следите за текущим сигналом и знаками приоритета на перекрёстке.';
   }
-  if (episode.scenario.id === 'tram-boarding' && episode.variant.tramDisplay) {
+  if (episode.site?.kind === 'tramStop' && episode.site.marked && episode.variant.tramDisplay) {
     return 'Остановитесь перед первой жёлтой линией, пока горит табло. Дождитесь, пока пассажир освободит дорогу и табло погаснет.';
   }
   if (episode.scenario.id === 'lane' && episode.variant.paint === 'solid') {

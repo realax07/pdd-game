@@ -193,6 +193,23 @@ test('проверка автошколы, изоляция, повторная 
   assert.ok(free.history.every(({ observation }) => observation));
   assert.ok(!free.attempts['drive-double-line']);
 
+  for (const scenarioId of ['tram-unmarked', 'tram-platform']) {
+    const stop = roadSites.find(({ exercise }) => exercise === scenarioId);
+    const [{ origin }] = siteApproaches(stop);
+    const staged = await read('api/attempts', { method: 'POST', token: 'fixture-token-a',
+      data: { ...assignment, scenarioId, origin } });
+    assert.equal(staged.status, 201);
+    const { id } = await staged.json();
+    const result = await read(`api/attempts/${id}`, { method: 'PUT', token: 'fixture-token-a',
+      data: { ...record, violations: ['display'] } });
+    assert.equal(result.status, 200);
+    const { rules } = await result.json();
+    assert.deepEqual(rules.map(({ rule }) => rule), scenarioId === 'tram-platform' ? ['14.6', 'marking:1.17.2'] : ['14.6']);
+  }
+  const updated = await (await read('api/progress?mode=free_drive', { token: 'fixture-token-a' })).json();
+  assert.equal(updated.summary.find(({ rule }) => rule === '14.6').failed, 2);
+  assert.equal(updated.attempts['tram-unmarked'], 'failed');
+  assert.equal(updated.attempts['tram-platform'], 'failed');
 
   upstreamAvailable = false;
   assert.equal((await read('api/progress', { token: 'fixture-token-a' })).status, 503);

@@ -34,7 +34,7 @@ export function createEventPlanner(random = Math.random) {
     });
     for (const { site, origin, direction, events } of nearby) {
       if (visited.has(site.id)) continue;
-      if (site.kind === 'tramStop' && (!tramReady(site) || measure(origin, car).side < 3.8)) continue;
+      if (site.kind === 'tramStop' && !tramReady(site)) continue;
       visited.set(site.id, site.origin);
       if (!available) continue;
       const lane = measure(origin, car).side;

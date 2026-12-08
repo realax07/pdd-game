@@ -86,7 +86,7 @@ for (const name of fileList('pravila').sort((a, b) => Number(a.match(/\d+/)[0]) 
           mapped.set(`rule-case:${caseId}`, [{ id: 'officer-raised', format: 'driving' }]);
         }
         if (revision === SOURCE_REVISION && id === '14.6' && /посадк[ау] и высадк[ау]/u.test(text)) {
-          mapped.set(`rule-case:${caseId}`, [{ id: 'tram-boarding', format: 'driving' }]);
+          mapped.set(`rule-case:${caseId}`, ['tram-boarding', 'tram-unmarked', 'tram-platform'].map((id) => ({ id, format: 'driving' })));
         }
         if (revision === SOURCE_REVISION && id === '18.2' && /^Если эта полоса отделена/u.test(text)) {
           mapped.set(`rule-case:${caseId}`, [{ id: 'bus-lane-turn', format: 'driving' }]);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { describeResult } from '../game/catalog.mjs';
-import { controlledCrossingLine, queueBlocksCrossing, tram, tramBoarding, tramStopZone, unbarredStop, zebraEdge } from '../game/crossing-driving.mjs';
+import { controlledCrossingLine, queueBlocksCrossing, tram, tramBoarding, tramStopLine, tramStopZone, unbarredStop, zebraEdge } from '../game/crossing-driving.mjs';
 import { courtyardExits, residentialZones, tramRoute, tramStops, surfaceAt } from '../game/district.mjs';
 import { createEventPlanner } from '../game/free-events.mjs';
 import { siteApproaches, supportsFreeEvent } from '../game/road-sites.mjs';
@@ -47,6 +47,49 @@ test('без табло нужно уступить и при посадке, и
   }
 });
 
+test('остановка без разметки проверяет границу по задней части трамвая', () => {
+  const safe = exercise('tram-unmarked', 1);
+  const { site } = safe.episode;
+  assert.equal(site.marked, false);
+  assert.equal(tramStopLine(site), -tram.length / 2);
+  // The bumper is beyond the usual marking but still behind the tram.
+  safe.move(-8.8, { dt: 1, side: 5.25, speed: 0 });
+  assert.equal(tramBoarding(safe.episode).display, true);
+  assert.equal(safe.episode.violations.size, 0);
+  safe.move(-8.8, { dt: 8, side: 5.25, speed: 0 });
+  assert.equal(safe.move(15, { side: 5.25 }).outcome, 'passed');
+
+  const early = exercise('tram-unmarked', 0);
+  early.move(-8.2, { side: 5.25, speed: 0.1 });
+  early.move(-8.2, { dt: 8, side: 5.25, speed: 0 });
+  const result = early.move(15, { side: 5.25 });
+  assert.deepEqual(result.violations, ['display']);
+  assert.deepEqual(describeResult(early.episode.scenario, result.outcome, result.violations).map(({ rule }) => rule), ['14.6']);
+});
+
+test('площадка поднимается над дорогой, пассажиру уступают и при выключенном табло', () => {
+  const boarding = exercise('tram-platform', 2);
+  const { episode } = boarding;
+  const { origin, site } = episode;
+  assert.equal(surfaceAt(project(origin, 5.25, 0)).type, 'road');
+  assert.equal(surfaceAt(project(origin, site.platform.near + 0.45, tramStopZone.door)).type, 'sidewalk');
+  assert.equal(tramBoarding(episode).inRoad, false);
+  boarding.wait(-15, 2);
+  assert.equal(tramBoarding(episode).display, false);
+  assert.equal(tramBoarding(episode).inRoad, true);
+  boarding.move(tramStopZone.door - 1.5, { side: episodeActor(episode).side });
+  boarding.wait(-15, 8);
+  assert.deepEqual(boarding.move(15, { side: 5.25 }).violations, ['passenger']);
+
+  const alighting = exercise('tram-platform', 1);
+  alighting.wait(-15, 3.8);
+  assert.equal(tramBoarding(alighting.episode).inRoad, false);
+  assert.equal(tramBoarding(alighting.episode).display, true);
+  alighting.move(tramStopZone.start - 1.5, { side: 5.25 });
+  alighting.wait(-15, 3);
+  assert.deepEqual(alighting.move(15, { side: 5.25 }).violations, ['display']);
+});
+
 test('трамвайные остановки на пути и событие планируется только у стоящего трамвая', () => {
   for (const site of tramStops) {
     const [{ origin }] = siteApproaches(site);
@@ -54,11 +97,15 @@ test('трамвайные остановки на пути и событие п
     const location = measure(origin, dock);
     assert.ok(Math.abs(location.along) < 0.08 && Math.abs(location.side - tram.lane) < 0.08);
     assert.equal(surfaceAt(project(origin, site.street.half + 0.95, 4.5)).type, 'sidewalk');
-    assert.ok(supportsFreeEvent('tram-boarding', origin));
-    const car = startCar(origin, 41, 5.25);
-    assert.equal(createEventPlanner(() => 0)(car, 60, {}, []), null);
-    assert.equal(createEventPlanner(() => 0)(car, 60, {}, [], true, () => true)?.site, site);
-    assert.equal(createEventPlanner(() => 0.60)(car, 60, { 'tram-boarding': 'failed' }, [], true, () => true)?.id, 'tram-boarding');
+    assert.ok(supportsFreeEvent(site.exercise, origin));
+    if (site.exercise !== 'tram-boarding') assert.equal(supportsFreeEvent('tram-boarding', origin), false);
+    for (const lane of [1.83, 5.25]) {
+      const car = startCar(origin, 41, lane);
+      assert.equal(createEventPlanner(() => 0)(car, 60, {}, []), null);
+      assert.equal(createEventPlanner(() => 0)(car, 60, {}, [], true, () => true)?.site, site);
+      assert.equal(createEventPlanner(() => 0.60)(car, 60, {}, [], true, () => true), null);
+      assert.equal(createEventPlanner(() => 0.60)(car, 60, { [site.exercise]: 'failed' }, [], true, () => true)?.id, site.exercise);
+    }
   }
   const site = tramStops[0];
   const tramCar = createTraffic(site).find(({ atStop }) => atStop === site.id);

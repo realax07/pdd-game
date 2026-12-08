@@ -1241,6 +1241,15 @@ function tramway(parent) {
   for (const site of tramStops) {
     const [{ origin }] = siteApproaches(site);
     roadSign(parent, origin, site.street.half + 0.95, 4.5, 'tram-stop');
+    if (site.platform) {
+      const { near, far, halfLength } = site.platform;
+      const height = sidewalkHeight - roadHeight + 0.006;
+      const center = project(origin, (near + far) / 2, 0);
+      box(parent, far - near, height, halfLength * 2, center.x, roadHeight + height / 2, center.z, 0xbeb9ac).rotation.y = origin.yaw;
+      const strip = project(origin, near + 0.31, 0);
+      box(parent, 0.23, 0.012, halfLength * 2 - 0.65, strip.x, sidewalkHeight + 0.009, strip.z, 0xc8a245).rotation.y = origin.yaw;
+    }
+    if (!site.marked) continue;
     for (const edge of [tramStopZone.start, tramStopZone.end]) {
       const nearRail = tram.lane + 0.76;
       const curb = site.street.half - 0.04;

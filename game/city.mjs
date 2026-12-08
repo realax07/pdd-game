@@ -5,7 +5,7 @@ import { officerPhase, raisedHandPhase } from './priority-driving.mjs';
 import { footprint, footprintsOverlap } from './vehicle-collision.mjs';
 import { lessonJunctionSignals, sceneryTemplate, vehicleTemplate } from './scene-layout.mjs';
 import { defaultVehicle, vehicles } from './vehicles.mjs';
-import { controlledCrossingLine, schoolBus, tramBoarding, tramStopZone, unbarredRail, unbarredStop, zebraEdge } from './crossing-driving.mjs';
+import { controlledCrossingLine, schoolBus, tramBoarding, tramStopLine, unbarredRail, unbarredStop, zebraEdge } from './crossing-driving.mjs';
 import { junctionLamp, junctionSignal, junctionTemplate } from './junction-control.mjs';
 import { roadSites, siteApproaches } from './road-sites.mjs';
 
@@ -135,7 +135,7 @@ export async function createWorld(canvas, citySignal = junctionSignal) {
       addStop(-1, controlledCrossingLine + 1.5);
     }
     if (episode?.site && kind === 'pedestrian' && pedestrian.side > -7.6) addStop(-1, -zebraEdge + 1.5);
-    if (boarding && (boarding.display || boarding.inRoad)) addStop(1, tramStopZone.start + 2.8);
+    if (boarding && (boarding.display || boarding.inRoad)) addStop(1, tramStopLine(episode.site) + 2.8);
     const holdTram = episode?.site?.kind === 'tramStop' && (!boarding || boarding.doors || boarding.display);
     advanceTraffic(visibleFleet, obstacles, dt, junctionTime, signalAt, holdTram ? episode.site.id : undefined);
     if (player && fleet.length > cityFleetSize + 7) {
@@ -185,7 +185,7 @@ export async function createWorld(canvas, citySignal = junctionSignal) {
     staticVehicle = null;
     train = null;
     pedestrianObstacle = null;
-    const needsTransitStart = id === 'tram-boarding' || Boolean(busLane);
+    const needsTransitStart = site?.kind === 'tramStop' || Boolean(busLane);
     if (needsTransitStart || transitPractice) {
       fleet = createTraffic(site?.kind === 'tramStop' ? site : undefined, busLane, variant?.busLead);
       scripted = null;
@@ -209,7 +209,7 @@ export async function createWorld(canvas, citySignal = junctionSignal) {
   function draw(player, episode, view, time, braking = false, dt = 0, driving = false, throttle = false, junctionTime = time) {
     prepareScenery(episode, time);
     const actor = episode && episodeActor(episode);
-    const boarding = episode?.shown && episode.scenario.id === 'tram-boarding' ? tramBoarding(episode) : null;
+    const boarding = episode?.shown && episode.site?.kind === 'tramStop' ? tramBoarding(episode) : null;
     const atDriveway = episode?.site?.access && actor?.kind === 'person' && Math.abs(actor.side) < episode.site.access.half + 0.7;
     pedestrianObstacle = boarding?.inRoad || atDriveway ? { ...project(episode.origin, actor.side, actor.along), id: 'walking-actor',
       kind: 'pedestrian', yaw: actor.yaw, length: 0.43, width: 0.43, speed: 0 } : null;

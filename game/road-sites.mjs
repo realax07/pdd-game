@@ -8,7 +8,7 @@ export const siteTypes = {
   gatedRail: { events: ['rail-crossing', 'rail-queue'], twoWay: true, gap: 2 },
   openRail: { events: ['unbarred-rail', 'rail-queue'], twoWay: true, gap: 2 },
   busStop: { events: ['bus-departure-drive'] },
-  tramStop: { events: ['tram-boarding'] },
+  tramStop: { events: ['tram-boarding', 'tram-unmarked', 'tram-platform'] },
   residentialExit: { events: ['residential-exit'], gap: 4.3 },
   courtyardExit: { events: ['courtyard-exit-drive'], gap: 3.5 },
   speedZone: { events: [] },
@@ -65,6 +65,7 @@ export function siteApproaches(site) {
 
 export function approachEvents(site, approach) {
   const { events } = siteTypes[site.kind];
+  if (site.kind === 'tramStop') return [site.exercise];
   if (site.kind !== 'signalJunction') return events;
   return events.filter((id) => id === 'blocked-junction' ? approach.queue : id === approach.flashingExercise);
 }
@@ -97,7 +98,10 @@ export function siteClearance(site) {
   ];
   if (site.kind === 'tramStop') {
     const [{ origin }] = siteApproaches(site);
-    return [{ ...project(origin, site.street.half + 0.95, 4.5), yaw: origin.yaw, width: 1.4, depth: 2 }];
+    const sign = { ...project(origin, site.street.half + 0.95, 4.5), yaw: origin.yaw, width: 1.4, depth: 2 };
+    if (!site.platform) return [sign];
+    const { near, far, halfLength } = site.platform;
+    return [sign, { ...project(origin, (near + far) / 2, 0), yaw: origin.yaw, width: far - near, depth: halfLength * 2 }];
   }
   return siteApproaches(site).flatMap(({ origin }) => {
     const along = site.kind === 'busStop' ? [4.5] : site.kind === 'speedZone' ? [-18, 18] : [-2.35, -5.6];

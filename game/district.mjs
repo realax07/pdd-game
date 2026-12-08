@@ -454,6 +454,16 @@ export function streetAt(p, previous) {
 
 export function surfaceAt(p) {
   if (lengthBetween(p, roundaboutOrigin) < roundaboutLayout.inner) return { type: 'sidewalk', y: 0.29 };
+  for (const { origin, platform } of boardingPlatforms) {
+    const dx = p.x - origin.x;
+    const dz = p.z - origin.z;
+    const along = dx * platform.sin + dz * platform.cos;
+    const side = dz * platform.sin - dx * platform.cos;
+    if (Math.abs(along) < platform.halfLength && side > platform.near && side < platform.far) {
+      const rise = clamp(Math.min(side - platform.near, platform.halfLength - Math.abs(along)) / 0.24, 0, 1);
+      return { type: 'sidewalk', y: roadHeight + (sidewalkHeight - roadHeight) * rise };
+    }
+  }
   const edge = roadDistance(p);
   if (edge <= 0) return { type: 'road', y: roadHeight };
   if (edge < sidewalkWidth) return { type: 'sidewalk', y: roadHeight + (sidewalkHeight - roadHeight) * clamp(edge / 0.24, 0, 1) };
@@ -646,13 +656,22 @@ export const trafficRoutes = [...[...originalTrafficLoops, ...newTrafficLoops, .
   ...neighborhoodLoops.map(neighborhoodLoop)];
 export const tramRoute = trafficRoutes.find(({ stations }) =>
   ['innerNorthBank', 'innerNorth', 'outerNorth', 'outerNorthBank'].every((node) => stations.has(node)));
-export const tramStops = [['garden-north', 48, 1], ['garden-north', 191, 1], ['belt-north', 148, -1]]
-  .map(([id, along, direction]) => {
+export const tramStops = [
+  ['garden-north', 48, 1, 'tram-boarding'],
+  ['garden-north', 191, 1, 'tram-platform'],
+  ['outside-north', 130, 1, 'tram-unmarked'],
+  ['belt-north', 148, -1, 'tram-boarding'],
+].map(([id, along, direction, exercise]) => {
     const street = streetById.get(id);
     const origin = alongPath(street, along);
-    return { id: `tramStop:${id}:${along}`, kind: 'tramStop', street, along, direction, origin,
+    const platform = exercise === 'tram-platform' ? {
+      near: 6.63, far: 8.6, halfLength: 8.8, sin: Math.sin(origin.yaw), cos: Math.cos(origin.yaw),
+    } : undefined;
+    return { id: `tramStop:${id}:${along}`, kind: 'tramStop', street, along, direction, origin, exercise, platform,
+      marked: exercise !== 'tram-unmarked',
       trackAt: nearestOnPath(tramRoute, origin).along };
   }).sort((a, b) => a.trackAt - b.trackAt);
+const boardingPlatforms = tramStops.filter(({ platform }) => platform);
 
 export const circleTrafficRoute = makePath(Array.from({ length: 121 }, (_, i) => {
   const angle = i * Math.PI / 60;
