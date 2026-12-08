@@ -1,0 +1,38 @@
+name: Godot container
+
+on:
+  push:
+    paths: [Dockerfile, .dockerignore, .github/workflows/container.yml]
+  pull_request:
+    paths: [Dockerfile, .dockerignore, .github/workflows/container.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: docker build -t pdd-game:check .
+      - name: Check packaged city and compressed assets
+        run: |
+          docker run --rm -i --entrypoint node pdd-game:check --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          import { gunzipSync } from 'node:zlib';
+
+          const read = (file) => readFileSync(`.game-data/godot/${file}`);
+          const config = JSON.parse(read('export.json'));
+          for (const file of ['pdd.pck', 'pdd.wasm']) {
+            const contents = read(file);
+            assert.equal(contents.length, config.fileSizes[file]);
+            assert.ok(contents.equals(gunzipSync(read(`${file}.gz`))), file);
+          }
+          const city = read('pdd.pck');
+          assert.ok(city.includes('urban-buildings.glb'));
+          assert.ok(city.includes('landscape.json'));
+          assert.ok(city.includes('city.glb'));
+          JS
