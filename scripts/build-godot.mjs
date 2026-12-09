@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -6,10 +7,20 @@ import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
+import { CATALOG_VERSION } from '../game/catalog.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const project = join(root, 'godot');
 const output = join(root, '.game-data', 'godot');
+const revision = process.env.PDD_GAME_REVISION || null;
+if (revision && !/^[0-9a-f]{40}$/.test(revision)) {
+  throw new Error('В PDD_GAME_REVISION укажите полный SHA коммита игры.');
+}
+
+async function sceneFile(directory, name) {
+  const contents = await readFile(join(directory, name));
+  return { size: contents.length, sha256: createHash('sha256').update(contents).digest('hex') };
+}
 
 function run(binary, args) {
   const result = spawnSync(binary, args, { cwd: root, stdio: 'inherit' });
@@ -50,11 +61,14 @@ try {
   await writeFile(join(stage, 'export.json'), JSON.stringify(JSON.parse(config)));
   await Promise.all(['pdd.wasm', 'pdd.pck'].map((file) =>
     pipeline(createReadStream(join(stage, file)), createGzip(), createWriteStream(join(stage, `${file}.gz`)))));
+  const [pack, gzip] = await Promise.all([sceneFile(stage, 'pdd.pck'), sceneFile(stage, 'pdd.pck.gz')]);
+  await writeFile(join(stage, 'build.json'), JSON.stringify({ revision, catalogVersion: CATALOG_VERSION, pack, gzip }));
   await mkdir(output, { recursive: true });
   for (const file of await readdir(stage)) {
-    if (file !== 'export.json') await rename(join(stage, file), join(output, file));
+    if (file !== 'export.json' && file !== 'build.json') await rename(join(stage, file), join(output, file));
   }
   await rename(join(stage, 'export.json'), join(output, 'export.json'));
+  await rename(join(stage, 'build.json'), join(output, 'build.json'));
   console.log(`Веб-сборка Godot готова: ${output}`);
 } finally {
   await rm(stage, { recursive: true, force: true });

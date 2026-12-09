@@ -6,9 +6,9 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { ruleId, scenarios } from '../game/catalog.mjs';
+import { CATALOG_VERSION, ruleId, scenarios } from '../game/catalog.mjs';
 import { observations } from '../game/observations.mjs';
 import { roadSites, siteApproaches } from '../game/road-sites.mjs';
 import { loadRuleLinks } from '../server/pdd-links.mjs';
@@ -38,8 +38,16 @@ test('проверка автошколы, изоляция, повторная 
   const folder = await mkdtemp(join(tmpdir(), 'pdd-game-check-'));
   test.after(() => rm(folder, { recursive: true, force: true }));
   const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
+  const pack = Buffer.from('test Godot package');
+  const gzipPack = gzipSync(pack);
+  const sceneFile = (file) => ({ size: file.length, sha256: createHash('sha256').update(file).digest('hex') });
+  const build = { revision: 'a'.repeat(40), catalogVersion: CATALOG_VERSION, pack: sceneFile(pack), gzip: sceneFile(gzipPack) };
+  const buildFile = join(folder, 'build.json');
+  const archive = join(folder, 'pdd.pck.gz');
   await writeFile(join(folder, 'pdd.wasm'), wasm);
   await writeFile(join(folder, 'pdd.wasm.gz'), gzipSync(wasm));
+  await writeFile(join(folder, 'pdd.pck'), pack);
+  await writeFile(archive, gzipPack);
   const ruleLinksFile = join(folder, 'pdd-links.json');
   await writeFile(ruleLinksFile, JSON.stringify({
     templates: {
@@ -65,6 +73,7 @@ test('проверка автошколы, изоляция, повторная 
   const process = spawn('node', ['server/main.mjs'], {
     env: { ...globalThis.process.env, NODE_ENV: 'production', GAME_AUTH_MODE: 'auto-school', GAME_HOST: '127.0.0.1',
       GAME_PORT: String(gamePort), GAME_BASE_PATH: '/game/', GAME_DB_PATH: join(folder, 'test.sqlite'), GAME_PUBLIC_ORIGIN: appOrigin,
+      PDD_GAME_REVISION: build.revision,
       AUTO_SCHOOL_API_BASE_URL: `http://127.0.0.1:${schoolPort}`, GAME_GODOT_BUILD: folder, GAME_PDD_LINKS_FILE: ruleLinksFile },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
@@ -81,10 +90,24 @@ test('проверка автошколы, изоляция, повторная 
   });
 
   assert.equal((await read('')).status, 200);
+  assert.equal((await read('build.json')).status, 503);
+  await writeFile(buildFile, JSON.stringify(build));
+  const publishedBuild = await read('build.json');
+  assert.equal(publishedBuild.headers.get('Cache-Control'), 'private, no-store');
+  assert.deepEqual(await publishedBuild.json(), build);
+  await writeFile(archive, Buffer.from('previous pack'));
+  assert.equal((await read('build.json')).status, 503);
+  await writeFile(archive, gzipPack);
+  await writeFile(buildFile, JSON.stringify({ ...build, revision: 'b'.repeat(40) }));
+  assert.equal((await read('build.json')).status, 503);
+  await writeFile(buildFile, JSON.stringify({ ...build, catalogVersion: CATALOG_VERSION - 1 }));
+  assert.equal((await read('build.json')).status, 503);
+  await writeFile(buildFile, JSON.stringify(build));
   assert.equal((await read('api/progress')).status, 401);
   assert.equal((await read('assets/catalog.mjs')).status, 401);
   assert.equal((await read('assets/road-polygons.mjs')).status, 401);
   assert.equal((await read('assets/godot/pdd.wasm')).status, 401);
+  assert.equal((await read('assets/godot/pdd.pck')).status, 401);
   assert.equal((await read('api/session', { method: 'POST' })).status, 401);
   assert.equal((await read('api/session', { method: 'POST', token: 'fixture-token-a', origin: 'https://external.example' })).status, 403);
   const signedIn = await read('api/session', { method: 'POST', token: 'fixture-token-a' });
@@ -108,6 +131,9 @@ test('проверка автошколы, изоляция, повторная 
   assert.equal(engine.headers.get('Content-Type'), 'application/wasm');
   assert.equal(engine.headers.get('Content-Encoding'), 'gzip');
   assert.deepEqual(Buffer.from(await engine.arrayBuffer()), wasm);
+  const scene = await read('assets/godot/pdd.pck', { cookie });
+  assert.equal(scene.headers.get('Content-Encoding'), 'gzip');
+  assert.deepEqual(Buffer.from(await scene.arrayBuffer()), pack);
   const road = await read('assets/road-polygons.mjs', { cookie });
   assert.equal(road.status, 200);
   assert.equal(JSON.parse((await road.text()).slice('export default '.length, -1)).asphalt.length, 1);

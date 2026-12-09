@@ -33,11 +33,13 @@ COPY game/ ./game/
 COPY godot/ ./godot/
 COPY scripts/ ./scripts/
 COPY server/ ./server/
+ARG PDD_GAME_REVISION
 RUN npm run build:godot && npm prune --omit=dev
 
 FROM node:24-bookworm-slim
 WORKDIR /app
-ENV NODE_ENV=production GAME_HOST=0.0.0.0
+ARG PDD_GAME_REVISION
+ENV NODE_ENV=production GAME_HOST=0.0.0.0 PDD_GAME_REVISION=${PDD_GAME_REVISION}
 COPY --from=build /app/node_modules/ ./node_modules/
 COPY --from=build /app/game/ ./game/
 COPY --from=build /app/server/ ./server/

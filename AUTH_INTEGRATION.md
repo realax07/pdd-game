@@ -21,14 +21,15 @@
 Compose автошколы собирает сервис из соседнего checkout `../pdd-game`. Сначала обновите его до нужного коммита. Затем выполните команды из каталога автошколы.
 
 ```sh
-git -C ../pdd-game rev-parse --short HEAD
-docker compose build pdd-game
+docker compose build --build-arg PDD_GAME_REVISION="$(git -C ../pdd-game rev-parse HEAD)" pdd-game
 docker compose up -d --no-deps pdd-game
 docker compose exec -T nginx nginx -s reload
-docker compose exec -T pdd-game sha256sum /app/.game-data/godot/pdd.pck
+docker compose exec -T pdd-game sha256sum /app/.game-data/godot/pdd.pck /app/.game-data/godot/pdd.pck.gz
 ```
 
 `Dockerfile` выполняет веб-экспорт Godot из исходников, попавших в тот же образ. В `godot/landscape/props.glb` лежат готовые модели окружения. Геометрия города, процедурные модели зданий и их расстановка запекаются во время сборки и попадают в `pdd.pck`. При развёртывании без Docker собирайте заново из нужного коммита и переносите каталог экспорта целиком, включая gzip-версии. Браузер обычно получает `pdd.pck.gz`, если он есть на сервере. После выпуска заново откройте игру из кабинета и проверьте карту и каталог упражнений.
+
+Проверка версии на стенде доступна по `GET /game/build.json`. Сверьте `revision` с коммитом игры, а `pack.sha256` и `gzip.sha256` с выводом команды выше. `catalogVersion` показывает версию упражнений. Ответ `503` означает, что сведения о сборке отсутствуют, файлы экспорта неполные или версии сервера и экспорта расходятся. При ручной сборке можно указать коммит командой `PDD_GAME_REVISION="$(git rev-parse HEAD)" npm run build:godot`.
 
 | Параметр | Назначение |
 | --- | --- |

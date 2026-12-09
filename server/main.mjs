@@ -4,7 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
-import { MODES, getScenario } from '../game/catalog.mjs';
+import { CATALOG_VERSION, MODES, getScenario } from '../game/catalog.mjs';
 import { observations } from '../game/observations.mjs';
 import { vehicleById } from '../game/vehicles.mjs';
 import { districtBounds } from '../game/district.mjs';
@@ -69,6 +69,29 @@ function headers(response, type) {
 function json(response, status, data) {
   headers(response, 'application/json');
   response.writeHead(status).end(JSON.stringify(data));
+}
+
+async function buildInfo() {
+  const unavailable = new HttpError(503, 'Сведения о веб-сборке Godot недоступны. Проверьте полноту экспорта.');
+  const result = await Promise.all([
+    readFile(resolve(godotDir, 'build.json'), 'utf8').then(JSON.parse),
+    stat(resolve(godotDir, 'pdd.pck')),
+    stat(resolve(godotDir, 'pdd.pck.gz')),
+  ]).catch(() => { throw unavailable; });
+  const [info, raw, compressed] = result;
+  const validFile = (file, entry) => entry.isFile() && file?.size === entry.size
+    && typeof file.sha256 === 'string' && /^[0-9a-f]{64}$/.test(file.sha256);
+  if (!info || info.revision !== null && (typeof info.revision !== 'string' || !/^[0-9a-f]{40}$/.test(info.revision))
+    || !validFile(info.pack, raw) || !validFile(info.gzip, compressed)) throw unavailable;
+  if (info.catalogVersion !== CATALOG_VERSION || env.PDD_GAME_REVISION && info.revision !== env.PDD_GAME_REVISION) {
+    throw new HttpError(503, 'Сервер игры и веб-сборка Godot собраны из разных версий.');
+  }
+  const { revision, catalogVersion, pack, gzip } = info;
+  return {
+    revision, catalogVersion,
+    pack: { size: pack.size, sha256: pack.sha256 },
+    gzip: { size: gzip.size, sha256: gzip.sha256 },
+  };
 }
 
 async function file(response, path, kind) {
@@ -220,6 +243,7 @@ const server = createServer(async (request, response) => {
     if (!url.pathname.startsWith(base)) throw new HttpError(404, 'Страница не найдена.');
     const path = url.pathname.slice(base.length);
     if (method === 'GET' && path === '') return await file(response, 'game/index.html', 'html');
+    if (method === 'GET' && path === 'build.json') return json(response, 200, await buildInfo());
     if (method === 'GET' && path === 'bootstrap.js') return await file(response, 'game/bootstrap.js', 'js');
     if (method === 'GET' && path === 'shell.css') return await file(response, 'game/style.css', 'css');
     if (method !== 'GET' && request.headers.origin !== origin.origin) throw new HttpError(403, 'Недопустимый источник запроса.');

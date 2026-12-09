@@ -2,9 +2,9 @@ name: Godot container
 
 on:
   push:
-    paths: [Dockerfile, .dockerignore, .github/workflows/container.yml]
+    paths: [Dockerfile, .dockerignore, scripts/build-godot.mjs, .github/workflows/container.yml]
   pull_request:
-    paths: [Dockerfile, .dockerignore, .github/workflows/container.yml]
+    paths: [Dockerfile, .dockerignore, scripts/build-godot.mjs, .github/workflows/container.yml]
   workflow_dispatch:
 
 permissions:
@@ -18,11 +18,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: docker build -t pdd-game:check .
+      - run: docker build --build-arg PDD_GAME_REVISION="$GITHUB_SHA" -t pdd-game:check .
       - name: Check packaged city and compressed assets
         run: |
           docker run --rm -i --entrypoint node pdd-game:check --input-type=module <<'JS'
           import assert from 'node:assert/strict';
+          import { createHash } from 'node:crypto';
           import { readFileSync } from 'node:fs';
           import { gunzipSync } from 'node:zlib';
 
@@ -34,6 +35,12 @@ jobs:
             assert.ok(contents.equals(gunzipSync(read(`${file}.gz`))), file);
           }
           const city = read('pdd.pck');
+          const build = JSON.parse(read('build.json'));
+          assert.match(build.revision, /^[0-9a-f]{40}$/);
+          assert.equal(build.revision, process.env.PDD_GAME_REVISION);
+          const identity = (contents) => ({ size: contents.length, sha256: createHash('sha256').update(contents).digest('hex') });
+          assert.deepEqual(build.pack, identity(city));
+          assert.deepEqual(build.gzip, identity(read('pdd.pck.gz')));
           assert.ok(city.includes('urban-buildings.glb'));
           assert.ok(city.includes('landscape.json'));
           assert.ok(city.includes('city.glb'));
